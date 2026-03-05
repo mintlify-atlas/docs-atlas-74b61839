@@ -1,11 +1,11 @@
 ---
 title: 'GstAudit Server'
-description: 'Python FastAPI server extending GIRest with pipeline discovery and Swagger integration'
+description: 'Python server extending GIRest with pipeline discovery and Swagger integration'
 ---
 
 ## Overview
 
-The GstAudit server is a Python application that extends [GIRest](/girest/overview) to provide a REST API for auditing running GStreamer pipelines. Built on FastAPI and Connexion, it uses Frida to attach to a target process and exposes both GStreamer introspection APIs and custom pipeline discovery endpoints.
+The GstAudit server is a Python application that extends [GIRest](/girest/overview) to provide a REST API for auditing running GStreamer pipelines. Built on Connexion and Uvicorn, it uses Frida to attach to a target process and exposes both GStreamer introspection APIs and custom pipeline discovery endpoints.
 
 <Info>
   The server runs on **port 9000** by default and exposes two separate Swagger UIs:
@@ -24,8 +24,8 @@ The GstAudit server is a Python application that extends [GIRest](/girest/overvi
   <Card title="Connexion" icon="link">
     OpenAPI-first framework for API specification
   </Card>
-  <Card title="FastAPI/Uvicorn" icon="bolt">
-    Async web framework with automatic OpenAPI generation
+  <Card title="Uvicorn" icon="bolt">
+    ASGI server for running async Python web applications
   </Card>
   <Card title="Frida" icon="syringe">
     Dynamic instrumentation toolkit for process attachment

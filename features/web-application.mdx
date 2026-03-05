@@ -218,6 +218,56 @@ Vertical tabs switch between pipeline and factory views:
 )}
 ```
 
+### 7. Debug Logs Viewer
+
+The `/logs` page provides real-time GStreamer debug log viewing with configurable log levels per category:
+
+```typescript title="app/logs/page.tsx"
+// Fetch all debug categories
+const categories = await Gst.debug_get_all_categories();
+
+// Traverse the linked list and extract category details
+while (list && list.ptr && list.ptr !== '0x0') {
+  const dataPtr = await list.get_data();
+  const cat = new GstDebugCategory(dataPtr, 'none');
+  const [name, desc, level] = await Promise.all([
+    cat.get_name(),
+    cat.get_description(),
+    cat.get_threshold()
+  ]);
+  // Add to categories list...
+}
+```
+
+**Features:**
+- Browse all GStreamer debug categories with descriptions
+- Dynamically adjust log levels per category (none, error, warning, info, debug, etc.)
+- Live log streaming using callback registration
+- Color-coded output by log level
+- Auto-scrolling terminal-style output
+- Buffered log ingestion for optimal performance
+
+**Usage:**
+```typescript
+// Register log callback
+const logFunction: GstLogFunction = (category, level, file, function_, line, object, message) => {
+  // Process log entries asynchronously
+  const [messageText, categoryName] = await Promise.all([
+    message.get(),
+    category.get_name()
+  ]);
+  
+  // Display in UI
+  logsBuffer.push({ timestamp: Date.now(), category: categoryName, level, message: messageText });
+};
+
+const callbackId = await Gst.debug_add_log_function(logFunction);
+```
+
+<Info>
+  The logs viewer uses a buffered approach with periodic flushing (100ms intervals) to handle high-volume log output without freezing the UI.
+</Info>
+
 ## Running the Application
 
 <Accordion title="Development Setup">
