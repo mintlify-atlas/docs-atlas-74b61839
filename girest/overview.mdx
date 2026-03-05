@@ -1,0 +1,262 @@
+---
+title: GIRest Overview
+description: REST API framework for GObject Introspection using Frida
+---
+
+# GIRest Overview
+
+GIRest is a framework that uses [Frida](https://frida.re) to attach to running processes and expose their GObject-based APIs as REST endpoints. It automatically generates OpenAPI schemas from GObject introspection data and provides both REST APIs and TypeScript client bindings.
+
+## What is GIRest?
+
+GIRest bridges the gap between native GObject-based applications and web technologies by:
+
+- **Attaching to running processes** via Frida's dynamic instrumentation
+- **Reading GObject introspection metadata** to understand the application's API
+- **Generating OpenAPI 3.0.2 schemas** that describe all available functions, objects, and types
+- **Exposing REST endpoints** using [Connexion](https://connexion.readthedocs.io/) and [apispec](https://apispec.readthedocs.io/)
+- **Creating TypeScript client bindings** for type-safe API access
+
+<Info>
+GIRest is particularly useful for auditing and debugging running GStreamer pipelines, but works with any GObject-based application.
+</Info>
+
+## Key Features
+
+GIRest provides comprehensive support for GObject introspection features:
+
+<CardGroup cols={2}>
+  <Card title="Type System" icon="code">
+    - Pointer types (integer or `0x` hex string)
+    - Return values in HTTP responses
+    - Output arguments in responses
+    - Enums with string values
+  </Card>
+  
+  <Card title="Advanced Features" icon="gear">
+    - Callbacks via Server-Sent Events (SSE)
+    - Generic constructors for structs
+    - TypeScript automatic callback dispatch
+    - Field access for structs
+  </Card>
+  
+  <Card title="Memory Management" icon="memory">
+    - Reference counting for GObjects
+    - Generic `new`/`free` for structs
+    - Transfer ownership tracking
+    - Automatic cleanup
+  </Card>
+  
+  <Card title="Developer Experience" icon="wand-magic-sparkles">
+    - Swagger UI at `/ui` endpoint
+    - Type-safe TypeScript bindings
+    - OpenAPI schema export
+    - Comprehensive error handling
+  </Card>
+</CardGroup>
+
+## How It Works
+
+<Steps>
+  <Step title="Attach to Process">
+    GIRest uses Frida to attach to a running process by PID:
+    ```bash
+    python3 girest-frida.py --pid [PID] Gst 1.0
+    ```
+  </Step>
+  
+  <Step title="Generate OpenAPI Schema">
+    The framework reads GObject introspection data and generates a complete OpenAPI 3.0.2 schema describing all available APIs.
+  </Step>
+  
+  <Step title="Expose REST Endpoints">
+    Connexion creates REST endpoints based on the schema. Each GObject method becomes a GET endpoint with parameters.
+  </Step>
+  
+  <Step title="Execute via Frida">
+    When an endpoint is called, GIRest uses Frida to invoke the actual native function in the target process.
+  </Step>
+</Steps>
+
+## Supported GObject Features
+
+### Objects and Structs
+
+```python
+# GObject classes expose their hierarchy
+{
+  "allOf": [
+    {"$ref": "#/components/schemas/GObjectObject"},
+    {"type": "object"}
+  ],
+  "x-gi-type": "object",
+  "x-gi-namespace": "Gst",
+  "x-gi-name": "Element"
+}
+```
+
+### Enums and Flags
+
+Enums are exposed as string values in the API:
+
+```typescript
+// REST API accepts string values
+GET /Gst/Element/{ptr}/set_state?state=playing
+
+// Schema defines valid values
+{
+  "type": "string",
+  "enum": ["void-pending", "null", "ready", "paused", "playing"],
+  "x-gi-type": "enum"
+}
+```
+
+### Callbacks via Server-Sent Events
+
+Callbacks are handled through a generic SSE endpoint:
+
+```javascript
+// Client registers callback
+const response = await fetch(
+  "http://localhost:9000/Gst/debug_add_log_function"
+);
+const { func: callbackId } = await response.json();
+
+// Listen for callback events
+const eventSource = new EventSource(
+  "http://localhost:9000/GIRest/callbacks"
+);
+eventSource.onmessage = (event) => {
+  const { id, data } = JSON.parse(event.data);
+  if (id === callbackId) {
+    console.log("Callback received:", data);
+  }
+};
+```
+
+<Note>
+TypeScript bindings automatically handle callback registration and dispatching.
+</Note>
+
+### Generic Constructors
+
+For structs without native constructors, GIRest generates generic allocation endpoints:
+
+```bash
+# Allocate a new GValue (24 bytes)
+GET /GObject/Value/new
+# Returns: {"return": {"ptr": "0x7f1234567890"}}
+
+# Use it with methods
+GET /GObject/Value/{ptr}/set_int?value=42
+
+# Free the memory
+GET /GObject/Value/{ptr}/free
+```
+
+## Use Cases
+
+### Auditing GStreamer Pipelines
+
+GIRest excels at inspecting and controlling running GStreamer applications:
+
+```javascript
+const getPipelines = async () => {
+  const response = await fetch("http://localhost:9000/GIRest/pipelines");
+  return await response.json();
+};
+
+const pause = async (pipelineObj) => {
+  await fetch(
+    `http://localhost:9000/Gst/Element/${pipelineObj.ptr}/set_state?state=paused`
+  );
+};
+
+const pipelines = await getPipelines();
+for (const p of pipelines) {
+  console.log(`Pausing ${p.name} at ${p.ptr}`);
+  await pause(p);
+}
+```
+
+### Live Debugging
+
+Attach to a running application and explore its state:
+
+```bash
+# Start your application
+gst-launch-1.0 videotestsrc ! fakesink
+
+# Get its PID
+PID=$(pgrep gst-launch)
+
+# Launch GIRest
+python3 girest-frida.py --pid $PID Gst 1.0
+
+# Open Swagger UI
+open http://localhost:9000/ui
+```
+
+### Integration Testing
+
+Use the REST API or TypeScript bindings for automated testing:
+
+```typescript
+import { Gst } from "./gst";
+
+// Type-safe API calls
+const element = await Gst.ElementFactory.make("videotestsrc", "src");
+await element.set_state(Gst.State.PLAYING);
+const state = await element.get_state(0);
+```
+
+## Architecture Highlights
+
+<CardGroup cols={2}>
+  <Card title="Frida Integration" icon="plug">
+    The `girest.js` Frida script runs in the target process, providing function call capabilities and callback support.
+  </Card>
+  
+  <Card title="OpenAPI Generation" icon="file-code">
+    `generator.py` traverses GIRepository data to create comprehensive OpenAPI schemas with custom extensions.
+  </Card>
+  
+  <Card title="Custom Resolvers" icon="route">
+    `resolvers.py` implements Connexion resolvers that translate REST calls into Frida invocations.
+  </Card>
+  
+  <Card title="URI Template Parsing" icon="link">
+    Custom URI parser handles complex parameter types including objects and schema composition.
+  </Card>
+</CardGroup>
+
+## Why GIRest?
+
+### Why Not PyGObject?
+
+PyGObject hides important introspection information like `free` functions and `unref` methods, which are managed internally. GIRest needs direct access to this metadata to generate proper bindings.
+
+<Accordion title="Technical Details">
+GIRest uses `GIRepository` through PyGObject to read introspection data, but generates its own bindings rather than relying on PyGObject's managed wrappers.
+</Accordion>
+
+### Why Not FastAPI?
+
+While FastAPI is excellent for many use cases, it lacks:
+- Proper inheritance support for object types in OpenAPI schemas
+- Easy schema metadata customization (needed for TypeScript bindings)
+- Built-in OpenAPI schema generation with custom extensions
+
+GIRest uses `apispec` directly for maximum control over the generated OpenAPI schema.
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Getting Started" icon="rocket" href="/girest/getting-started">
+    Install GIRest and run your first API server
+  </Card>
+  
+  <Card title="Architecture" icon="sitemap" href="/girest/architecture">
+    Understand the core components and data flow
+  </Card>
+</CardGroup>

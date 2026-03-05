@@ -1,0 +1,539 @@
+---
+title: Callback System
+description: Server-Sent Events implementation for real-time GStreamer callbacks
+---
+
+## Overview
+
+GstAudit provides a callback system that allows clients to receive real-time notifications from GStreamer using Server-Sent Events (SSE). When you register a callback function through the REST API, events are automatically dispatched to your JavaScript or TypeScript callback handlers.
+
+## How It Works
+
+The callback system uses a three-step process:
+
+1. **Register callback** - Make a REST API call to register your callback function
+2. **Receive callback ID** - Server returns a unique callback identifier
+3. **Listen for events** - EventSource connection receives callback invocations via SSE
+
+### Architecture
+
+```mermaid
+sequenceDiagram
+    participant Client
+    participant REST API
+    participant Frida
+    participant GStreamer
+    
+    Client->>REST API: Register callback
+    REST API->>Frida: Create native callback
+    Frida-->>REST API: Return callback ID
+    REST API-->>Client: { func: callback_id }
+    Client->>REST API: Connect to /GIRest/callbacks (SSE)
+    GStreamer->>Frida: Invoke callback
+    Frida->>REST API: Send callback event
+    REST API->>Client: Server-Sent Event with callback data
+    Client->>Client: Dispatch to registered function
+```
+
+## SSE Endpoint
+
+### Subscribe to Callbacks
+
+Connect to the Server-Sent Events endpoint to receive callback invocations:
+
+```http
+GET /girest/GIRest/callbacks
+```
+
+<ParamField path="Accept" type="string" default="text/event-stream">
+  Must be set to `text/event-stream` for SSE connection
+</ParamField>
+
+#### Event Format
+
+Events are delivered in SSE format with JSON payloads:
+
+<ResponseField name="id" type="string">
+  The callback ID returned when the callback was registered
+</ResponseField>
+
+<ResponseField name="data" type="object">
+  Object containing callback parameters as key-value pairs
+  
+  <Expandable title="Callback Parameters">
+    The keys and values depend on the specific callback signature. For example, `Gst.debug_add_log_function` includes:
+    
+    <ResponseField name="category" type="pointer">
+      GstDebugCategory pointer
+    </ResponseField>
+    
+    <ResponseField name="level" type="integer">
+      Debug level (0-9)
+    </ResponseField>
+    
+    <ResponseField name="file" type="string">
+      Source file name
+    </ResponseField>
+    
+    <ResponseField name="function" type="string">
+      Function name
+    </ResponseField>
+    
+    <ResponseField name="line" type="integer">
+      Line number
+    </ResponseField>
+    
+    <ResponseField name="object" type="pointer">
+      GObject pointer (may be null)
+    </ResponseField>
+    
+    <ResponseField name="message" type="string">
+      Debug message content
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+#### Example SSE Event
+
+```
+data: {"id":"12345","data":{"category":"0x7f8c4c001234","level":4,"file":"gstbin.c","function":"gst_bin_add","line":892,"object":"0x7f8c4c005678","message":"adding element element0 to bin bin0"}}
+
+```
+
+## Manual Callback Implementation
+
+For maximum control, you can manually implement the callback dispatcher:
+
+<CodeGroup>
+```javascript JavaScript
+import { EventSource } from 'eventsource';
+
+// Create callback dispatcher map
+const cbsDispatcher = new Map();
+
+// Define your callback function
+function onLog(category, level, file, func, line, obj, message) {
+  console.log(`${file}:${line} ${func}() - ${message}`);
+}
+
+// Connect to SSE endpoint
+const cbsSource = new EventSource("http://localhost:9000/girest/GIRest/callbacks");
+cbsSource.onmessage = (ev) => {
+  const json = JSON.parse(ev.data);
+  const cb = cbsDispatcher.get(json.id.toString());
+  if (cb) {
+    cb(...Object.values(json.data));
+  }
+};
+
+// Register callback with API
+const addLogFunction = async () => {
+  const response = await fetch(
+    "http://localhost:9000/girest/Gst/debug_add_log_function"
+  );
+  const json = await response.json();
+  
+  // Store callback in dispatcher map
+  cbsDispatcher.set(json.func.toString(), onLog);
+};
+
+addLogFunction();
+```
+
+```typescript TypeScript
+import { EventSource } from 'eventsource';
+
+type CallbackFunction = (...args: any[]) => void;
+
+// Create callback dispatcher map
+const cbsDispatcher = new Map<string, CallbackFunction>();
+
+// Define your callback function with types
+function onLog(
+  category: any,
+  level: number,
+  file: string,
+  func: string,
+  line: number,
+  obj: any,
+  message: string
+): void {
+  console.log(`cat: ${category} level: ${level} file: ${file} func: ${func} line: ${line} ${obj} ${message}`);
+}
+
+// Connect to SSE endpoint
+const cbsSource = new EventSource("http://localhost:9000/girest/GIRest/callbacks");
+cbsSource.onmessage = (ev: MessageEvent) => {
+  const json = JSON.parse(ev.data);
+  const cb = cbsDispatcher.get(json.id.toString());
+  if (cb) {
+    cb(...Object.values(json.data));
+  }
+};
+
+// Register callback with API
+const addLogFunction = async (): Promise<void> => {
+  const response = await fetch(
+    "http://localhost:9000/girest/Gst/debug_add_log_function"
+  );
+  const json = await response.json();
+  
+  // Store callback in dispatcher map
+  cbsDispatcher.set(json.func.toString(), onLog);
+};
+
+addLogFunction();
+```
+</CodeGroup>
+
+## TypeScript Bindings (Automatic)
+
+The TypeScript client bindings handle callbacks automatically, eliminating all boilerplate:
+
+```typescript
+import { Gst } from './gst';
+
+// Define your callback function
+function onLog(
+  category: any,
+  level: number,
+  file: string,
+  func: string,
+  line: number,
+  obj: any,
+  message: string
+): void {
+  console.log(`${file}:${line} ${func}() - ${message}`);
+}
+
+// Register callback - everything is automatic!
+await Gst.debug_add_log_function(onLog);
+```
+
+### What Happens Automatically
+
+When you use the generated TypeScript bindings:
+
+1. **EventSource initialization** - Connection to `/GIRest/callbacks` is created automatically
+2. **Callback dispatcher** - Internal `Map` manages callback ID to function mapping
+3. **Event parsing** - SSE events are parsed and dispatched to your function
+4. **Type safety** - Full TypeScript type checking for callback parameters
+
+### Generated Code Structure
+
+The TypeScript generator creates this structure:
+
+```typescript
+// Callback dispatcher (generated once per module)
+const callbackDispatcher = new Map<string, Function>();
+
+// EventSource connection (generated once per module)
+const callbackSource = new EventSource('http://localhost:9000/girest/GIRest/callbacks');
+callbackSource.onmessage = (ev) => {
+  const json = JSON.parse(ev.data);
+  const cb = callbackDispatcher.get(json.id.toString());
+  if (cb) {
+    cb(...Object.values(json.data));
+  }
+};
+
+// Generated method with automatic callback registration
+export async function debug_add_log_function(
+  func: (
+    category: any,
+    level: number,
+    file: string,
+    function_: string,  // Reserved keyword handling
+    line: number,
+    object: any,
+    message: any
+  ) => void
+): Promise<{ func?: number }> {
+  const url = new URL(
+    '/girest/Gst/debug_add_log_function',
+    'http://localhost:9000'
+  );
+  const response = await fetch(url.toString());
+  const data = await response.json();
+  
+  // Automatic callback registration
+  if (data.func !== undefined) {
+    callbackDispatcher.set(data.func.toString(), func);
+  }
+  
+  return data;
+}
+```
+
+## Callback Registration
+
+Callbacks are registered through standard REST endpoints. Each callback-accepting function has its own endpoint.
+
+### Example: GStreamer Debug Logging
+
+Register a callback to receive all GStreamer debug log messages:
+
+```http
+GET /girest/Gst/debug_add_log_function
+```
+
+#### Response
+
+<ResponseField name="func" type="number">
+  Unique callback identifier to use with the SSE dispatcher
+</ResponseField>
+
+#### Example Request
+
+```bash
+curl http://localhost:9000/girest/Gst/debug_add_log_function
+```
+
+#### Example Response
+
+```json
+{
+  "func": 12345
+}
+```
+
+## Dispatcher Pattern
+
+The callback system uses a dispatcher pattern to route events:
+
+1. **Registration Phase**
+   - Client calls REST endpoint (e.g., `/Gst/debug_add_log_function`)
+   - Server creates native callback in target process
+   - Server returns callback ID
+   - Client stores ID → function mapping
+
+2. **Event Phase**
+   - Native code invokes callback
+   - Frida intercepts callback execution
+   - Frida sends event to REST API server
+   - Server broadcasts event via SSE
+   - Client receives event with callback ID
+   - Client looks up function by ID
+   - Client invokes JavaScript function with parameters
+
+## OpenAPI Schema Extensions
+
+The OpenAPI schema includes vendor extensions to identify callbacks:
+
+### Callback Type Schema
+
+```json
+{
+  "x-gi-type": "callback",
+  "x-gi-callback-params": [
+    {
+      "name": "category",
+      "type": "pointer",
+      "transfer": "none"
+    },
+    {
+      "name": "level",
+      "type": "integer",
+      "transfer": "none"
+    },
+    {
+      "name": "file",
+      "type": "string",
+      "transfer": "none"
+    }
+  ],
+  "x-gi-callback-return": {
+    "type": "void"
+  }
+}
+```
+
+### Function with Callback
+
+```json
+{
+  "operationId": "debug_add_log_function",
+  "x-gi-callbacks": [
+    {
+      "name": "func",
+      "schema": {
+        "$ref": "#/components/schemas/GstLogFunction"
+      }
+    }
+  ]
+}
+```
+
+These extensions enable the TypeScript generator to create proper callback signatures and automatic registration code.
+
+## Transfer Modes and Memory Management
+
+Callback parameters include transfer mode information:
+
+<ParamField name="transfer" type="string">
+  Ownership transfer semantics:
+  - `none` - Caller retains ownership (parameter may be freed after callback returns)
+  - `full` - Callback takes ownership (must call `g_object_unref` when done)
+  - `container` - Container ownership transferred, not contents
+</ParamField>
+
+### Transfer None (Most Common)
+
+For GObject parameters with `transfer: none`, the object is only valid during the callback:
+
+```typescript
+function onLog(category, level, file, func, line, obj, message) {
+  // obj is only valid during this function execution
+  // Do not store obj for later use - it may be freed
+  console.log(`Object: ${obj}`);
+}
+```
+
+<Note>
+  The Frida script handles reference counting automatically for `transfer: none` by temporarily incrementing the ref count during callback execution.
+</Note>
+
+### Transfer Full (Rare)
+
+For `transfer: full`, you are responsible for unreferencing the object:
+
+```typescript
+function onTransfer(obj) {
+  // You own this object now
+  // Must call unref when done
+  fetch(`http://localhost:9000/girest/GObject/Object/${obj}/unref`);
+}
+```
+
+## EventSource Auto-Reinitialization
+
+When using runtime API configuration with TypeScript bindings, the EventSource connection is automatically updated:
+
+```typescript
+import { setApiConfig } from './gst';
+
+// Change server location
+setApiConfig({ 
+  host: '192.168.1.100', 
+  port: 8080 
+});
+
+// EventSource automatically reconnects to new URL
+// Existing callbacks continue working with new connection
+```
+
+## Reserved Keyword Handling
+
+JavaScript reserved keywords in callback parameters are renamed:
+
+- `function` → `function_`
+- `type` → `type_`
+- `class` → `class_`
+
+The original name is preserved for API communication, but TypeScript signatures use the renamed version:
+
+```typescript
+function onLog(
+  category: any,
+  level: number,
+  file: string,
+  function_: string,  // Original: 'function'
+  line: number,
+  object: any,        // Original: 'object'
+  message: string
+) {
+  console.log(`${function_} in ${file}:${line}`);
+}
+```
+
+## Error Handling
+
+Handle SSE connection errors:
+
+```javascript
+const cbsSource = new EventSource("http://localhost:9000/girest/GIRest/callbacks");
+
+cbsSource.onerror = (err) => {
+  console.error('EventSource error:', err);
+  
+  // EventSource automatically reconnects
+  // You may want to implement backoff or retry logic
+};
+
+cbsSource.onopen = () => {
+  console.log('EventSource connected');
+};
+```
+
+## Complete Example
+
+Here's a complete example using GStreamer debug logging:
+
+<CodeGroup>
+```typescript TypeScript (Auto)
+import { Gst } from './gst';
+
+// Simple callback function
+function onLog(
+  category: any,
+  level: number,
+  file: string,
+  func: string,
+  line: number,
+  obj: any,
+  message: string
+): void {
+  // Filter to only show warnings and errors
+  if (level <= 2) {
+    console.log(`[${level}] ${file}:${line} ${func}() - ${message}`);
+  }
+}
+
+// Register - everything else is automatic!
+await Gst.debug_add_log_function(onLog);
+
+// Your application continues...
+// Callbacks will be invoked automatically as logs are generated
+```
+
+```javascript JavaScript (Manual)
+import { EventSource } from 'eventsource';
+
+const cbsDispatcher = new Map();
+
+function onLog(category, level, file, func, line, obj, message) {
+  if (level <= 2) {
+    console.log(`[${level}] ${file}:${line} ${func}() - ${message}`);
+  }
+}
+
+// Setup EventSource
+const cbsSource = new EventSource("http://localhost:9000/girest/GIRest/callbacks");
+cbsSource.onmessage = (ev) => {
+  const json = JSON.parse(ev.data);
+  const cb = cbsDispatcher.get(json.id.toString());
+  if (cb) {
+    cb(...Object.values(json.data));
+  }
+};
+
+cbsSource.onerror = (err) => {
+  console.error('EventSource error:', err);
+};
+
+// Register callback
+const response = await fetch(
+  "http://localhost:9000/girest/Gst/debug_add_log_function"
+);
+const json = await response.json();
+cbsDispatcher.set(json.func.toString(), onLog);
+
+console.log('Callback registered, waiting for events...');
+```
+</CodeGroup>
+
+## See Also
+
+- [REST API Endpoints](/api/rest-endpoints) - Complete REST API reference
+- [TypeScript Bindings](/features/typescript-bindings) - Automatic callback handling
+- [GStreamer Debug System](https://gstreamer.freedesktop.org/documentation/tutorials/basic/debugging-tools.html) - GStreamer debugging overview

@@ -1,0 +1,460 @@
+---
+title: 'Schema Dumper'
+description: 'Generate OpenAPI schema from GObject introspection data'
+---
+
+## Overview
+
+`girest-dump-schema` is a command-line tool that generates OpenAPI schema in JSON format from GObject introspection data. It uses the GIRepository library to introspect GObject-based libraries and outputs a complete OpenAPI specification that can be used for REST API documentation, client generation, or schema validation.
+
+## Features
+
+- **OpenAPI 3.0 Schema Generation**: Produces valid OpenAPI 3.0 specifications
+- **GObject Introspection**: Directly reads from GIRepository for accurate type information
+- **Complete Schema**: Includes components, paths, operations, parameters, and responses
+- **Vendor Extensions**: Adds GObject-specific metadata (`x-gi-type`, `x-gi-constructor`, `x-gi-transfer`)
+- **JSON Output**: Pretty-printed JSON format for readability
+- **File or Stdout**: Write to a file or pipe to other tools
+
+## Installation
+
+No installation required. Just run the script directly:
+
+```bash
+cd /path/to/gst-audit/girest
+python3 girest-dump-schema.py <namespace> <version>
+```
+
+### Requirements
+
+- Python 3.10+
+- PyGObject with GIRepository 2.0
+- apispec
+
+## Usage
+
+<Steps>
+  <Step title="Basic Command">
+    Generate OpenAPI schema for a namespace:
+
+    ```bash
+    python3 girest-dump-schema.py <namespace> <version>
+    ```
+
+    This will output the schema to stdout.
+  </Step>
+
+  <Step title="Save to File">
+    Use the `-o` or `--output` flag to save the schema to a file:
+
+    ```bash
+    python3 girest-dump-schema.py <namespace> <version> -o schema.json
+    ```
+  </Step>
+
+  <Step title="Pipe to Other Tools">
+    Pipe the output to other tools for processing:
+
+    ```bash
+    python3 girest-dump-schema.py Gst 1.0 | jq '.components.schemas | keys'
+    ```
+  </Step>
+</Steps>
+
+## Command-Line Options
+
+<ParamField path="namespace" type="string" required>
+  GObject namespace (e.g., 'Gst', 'GLib', 'Gtk')
+</ParamField>
+
+<ParamField path="version" type="string" required>
+  Namespace version (e.g., '1.0', '2.0')
+</ParamField>
+
+<ParamField path="-o, --output" type="string">
+  Output file path (default: stdout)
+</ParamField>
+
+## Examples
+
+### Dump GStreamer 1.0 Schema
+
+```bash
+python3 girest-dump-schema.py Gst 1.0 -o gst-schema.json
+```
+
+Output:
+
+```
+Successfully generated schema to gst-schema.json
+```
+
+### Dump GLib 2.0 Schema to Stdout
+
+```bash
+python3 girest-dump-schema.py GLib 2.0
+```
+
+Output (truncated):
+
+```json
+{
+  "openapi": "3.0.0",
+  "info": {
+    "title": "GLib API",
+    "version": "2.0"
+  },
+  "components": {
+    "schemas": {
+      "GLibMainLoop": {
+        "type": "object",
+        "properties": {
+          "ptr": {
+            "type": "string"
+          }
+        },
+        "x-gi-type": "object"
+      },
+      ...
+    }
+  },
+  "paths": {
+    "/GLib/MainLoop/new": {
+      "get": {
+        "operationId": "GLib_MainLoop_new",
+        "tags": ["GLibMainLoop"],
+        "x-gi-constructor": true,
+        ...
+      }
+    },
+    ...
+  }
+}
+```
+
+### Dump Gtk 4.0 Schema
+
+```bash
+python3 girest-dump-schema.py Gtk 4.0 -o gtk4-schema.json
+```
+
+### Analyze Schema with jq
+
+<CodeGroup>
+```bash List All Schemas
+python3 girest-dump-schema.py Gst 1.0 | jq '.components.schemas | keys'
+```
+
+```bash Count Total Paths
+python3 girest-dump-schema.py Gst 1.0 | jq '.paths | length'
+```
+
+```bash Find Constructor Methods
+python3 girest-dump-schema.py Gst 1.0 | jq '[
+  .paths | to_entries[] | 
+  select(.value.get."x-gi-constructor" == true) | 
+  .key
+]'
+```
+
+```bash List GObject Types
+python3 girest-dump-schema.py Gst 1.0 | jq '[
+  .components.schemas | to_entries[] | 
+  select(.value."x-gi-type" == "object") | 
+  .key
+]'
+```
+</CodeGroup>
+
+## Output Format
+
+The generated OpenAPI schema follows the OpenAPI 3.0 specification and includes:
+
+### Info Section
+
+Contains metadata about the API:
+
+```json
+{
+  "openapi": "3.0.0",
+  "info": {
+    "title": "Gst API",
+    "version": "1.0",
+    "description": "REST API for GStreamer 1.0 generated from GObject introspection"
+  }
+}
+```
+
+### Components Section
+
+Defines reusable schemas for GObject types:
+
+```json
+{
+  "components": {
+    "schemas": {
+      "GstElement": {
+        "type": "object",
+        "allOf": [
+          { "$ref": "#/components/schemas/GstObject" }
+        ],
+        "properties": {
+          "ptr": { "type": "string" }
+        },
+        "x-gi-type": "object"
+      },
+      "GstState": {
+        "type": "string",
+        "enum": ["void_pending", "null", "ready", "paused", "playing"],
+        "x-gi-type": "enum"
+      }
+    }
+  }
+}
+```
+
+### Paths Section
+
+Defines REST API endpoints for methods and functions:
+
+```json
+{
+  "paths": {
+    "/Gst/Element/{ptr}/set_state": {
+      "get": {
+        "operationId": "Gst_Element_set_state",
+        "tags": ["GstElement"],
+        "parameters": [
+          {
+            "name": "ptr",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": true,
+            "schema": { "$ref": "#/components/schemas/GstState" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GstStateChangeReturn"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+## GObject Introspection Extensions
+
+The generated schema includes vendor extensions to preserve GObject semantics:
+
+### x-gi-type
+
+Identifies the GObject type category:
+
+- `object` - GObject-derived class types
+- `enum` - Enumeration types
+- `flags` - Flag types (bitfield enumerations)
+- `struct` - Structure types
+
+```json
+{
+  "GstElement": {
+    "type": "object",
+    "x-gi-type": "object"
+  },
+  "GstState": {
+    "type": "string",
+    "enum": [...],
+    "x-gi-type": "enum"
+  }
+}
+```
+
+### x-gi-constructor
+
+Marks constructor methods that create new instances:
+
+```json
+{
+  "/Gst/Bus/new": {
+    "get": {
+      "operationId": "Gst_Bus_new",
+      "tags": ["GstBus"],
+      "x-gi-constructor": true
+    }
+  }
+}
+```
+
+### x-gi-transfer
+
+Indicates ownership transfer semantics for parameters:
+
+- `none` - Caller retains ownership (default)
+- `container` - Transfer container ownership, not contents
+- `full` - Full ownership transfer to callee
+
+```json
+{
+  "parameters": [
+    {
+      "name": "allocator",
+      "in": "query",
+      "required": true,
+      "schema": { "$ref": "#/components/schemas/GstAllocator" },
+      "x-gi-transfer": "full"
+    }
+  ]
+}
+```
+
+<Note>
+  These extensions are crucial for generating accurate TypeScript bindings with proper memory management.
+</Note>
+
+## Use Cases
+
+### Client Code Generation
+
+Use the dumped schema to generate client bindings:
+
+```bash
+# Dump schema
+python3 girest-dump-schema.py Gst 1.0 -o gst-schema.json
+
+# Generate TypeScript client
+python3 girest-client-generator.py Gst 1.0 --host localhost --port 9000 -o gst.ts
+```
+
+### API Documentation
+
+Import the schema into tools like Swagger UI or Redoc:
+
+```bash
+python3 girest-dump-schema.py Gst 1.0 -o static/gst-schema.json
+# Serve with Swagger UI
+```
+
+### Schema Validation
+
+Validate the schema using OpenAPI validation tools:
+
+```bash
+python3 girest-dump-schema.py Gst 1.0 | openapi-generator validate -i /dev/stdin
+```
+
+### Code Analysis
+
+Analyze GObject type hierarchies and relationships:
+
+<CodeGroup>
+```bash Find All Constructors
+python3 girest-dump-schema.py Gst 1.0 | \
+  jq '[.paths | to_entries[] | select(.value.get."x-gi-constructor" == true) | .key]'
+```
+
+```bash List Enum Types
+python3 girest-dump-schema.py Gst 1.0 | \
+  jq '[.components.schemas | to_entries[] | select(.value."x-gi-type" == "enum") | .key]'
+```
+
+```bash Find Full Transfer Parameters
+python3 girest-dump-schema.py Gst 1.0 | \
+  jq '[.paths[].get.parameters[]? | select(."x-gi-transfer" == "full")]'
+```
+</CodeGroup>
+
+## How It Works
+
+<Steps>
+  <Step title="Load GObject Introspection Data">
+    The tool uses `GIRepository` to load introspection data for the specified namespace and version.
+  </Step>
+
+  <Step title="Generate OpenAPI Schema">
+    The `GIRest` class from `main.py` processes the introspection data and generates an OpenAPI specification using the `apispec` library.
+  </Step>
+
+  <Step title="Add Vendor Extensions">
+    Custom vendor extensions (`x-gi-type`, `x-gi-constructor`, `x-gi-transfer`) are added to preserve GObject semantics.
+  </Step>
+
+  <Step title="Convert to JSON">
+    The schema is converted to a JSON dictionary and pretty-printed with 2-space indentation.
+  </Step>
+
+  <Step title="Output">
+    The JSON is written to the specified output file or stdout.
+  </Step>
+</Steps>
+
+## Error Handling
+
+The tool provides clear error messages for common issues:
+
+### Namespace Not Found
+
+```bash
+python3 girest-dump-schema.py InvalidNamespace 1.0
+```
+
+Output:
+
+```
+Error: Namespace 'InvalidNamespace' not found in GIRepository
+```
+
+### Invalid Version
+
+```bash
+python3 girest-dump-schema.py Gst 99.0
+```
+
+Output:
+
+```
+Error: Version '99.0' not found for namespace 'Gst'
+```
+
+### Write Permission Error
+
+```bash
+python3 girest-dump-schema.py Gst 1.0 -o /root/schema.json
+```
+
+Output:
+
+```
+Error: Permission denied: /root/schema.json
+```
+
+## Integration with GIRest
+
+The schema dumper is part of the GIRest toolkit:
+
+1. **GIRest Server** - Exposes GObject APIs as REST endpoints (using Frida)
+2. **Schema Dumper** - Generates OpenAPI schema from introspection data
+3. **Client Generator** - Generates TypeScript bindings from the schema
+
+<Tip>
+  Use the schema dumper to understand the API structure before generating client bindings.
+</Tip>
+
+## Related Tools
+
+- [Client Generator](/api/client-generator) - Generate TypeScript client bindings
+- [GIRepository Documentation](https://gnome.pages.gitlab.gnome.org/gobject-introspection/girepository/)
+- [OpenAPI Specification](https://swagger.io/specification/)

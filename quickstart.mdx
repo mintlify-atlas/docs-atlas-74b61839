@@ -1,80 +1,203 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+title: Quickstart
+description: Get up and running with GstAudit in minutes to visualize and audit your first GStreamer pipeline
 ---
 
-## Get started in three steps
+Get GstAudit running and audit your first GStreamer pipeline in minutes.
 
-Get your documentation site running locally and make your first customization.
+## Prerequisites
 
-### Step 1: Set up your local environment
+Before you begin, ensure you have the following installed:
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
-
-### Step 2: Deploy your changes
-
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
-
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
-
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
-
-### Step 3: Go live
-
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
-
-## Next steps
-
-Now that you have your docs running, explore these key features:
-
-<CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
-</CardGroup>
+- **Node.js 18+** and npm
+- **Python 3.10+**
+- **Poetry** (Python dependency manager)
+- **GStreamer 1.0** development libraries
+- **PyGObject** and **GObject Introspection**
 
 <Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
+  GStreamer must be installed on your system. On Ubuntu/Debian: `sudo apt install gstreamer1.0-tools libgstreamer1.0-dev`
 </Note>
+
+## Installation
+
+<Steps>
+  <Step title="Install GIRest dependencies">
+    First, install the GIRest framework which provides the REST API:
+
+    ```bash
+    cd girest
+    poetry install
+    ```
+
+    This installs Frida, Connexion, PyGObject, and other required dependencies.
+  </Step>
+
+  <Step title="Install GstAudit Server dependencies">
+    Install the server application:
+
+    ```bash
+    cd gstaudit-server
+    poetry install
+    ```
+
+    This installs the GstAudit server and links it to your local GIRest installation.
+  </Step>
+
+  <Step title="Install Web Application dependencies">
+    Install the Next.js web application:
+
+    ```bash
+    cd gstaudit
+    npm install
+    ```
+
+    This installs Next.js, React Flow, Material-UI, and other frontend dependencies.
+  </Step>
+</Steps>
+
+## Launch Your First Pipeline Audit
+
+<Steps>
+  <Step title="Start a GStreamer pipeline">
+    Launch a simple test pipeline:
+
+    ```bash
+    gst-launch-1.0 videotestsrc ! fakesink
+    ```
+
+    This creates a basic pipeline with a video test source and a fake sink. Keep this running in a terminal.
+  </Step>
+
+  <Step title="Get the process ID">
+    Find the PID of your running pipeline:
+
+    ```bash
+    ps aux | grep gst-launch
+    ```
+
+    Note the PID number (the second column in the output).
+  </Step>
+
+  <Step title="Launch the GstAudit Server">
+    Start the server with your pipeline's PID:
+
+    ```bash
+    cd gstaudit-server
+    poetry run python gstaudit_server/app.py --pid <PID>
+    ```
+
+    Replace `<PID>` with your actual process ID. The server will start on port 9000.
+
+    <Note>
+      The server exposes two Swagger UIs:
+      - **GIRest API**: http://localhost:9000/girest/ui/
+      - **GstAudit API**: http://localhost:9000/gstaudit/ui/
+    </Note>
+  </Step>
+
+  <Step title="Start the web application">
+    In a new terminal, launch the web interface:
+
+    ```bash
+    cd gstaudit
+    npm run dev
+    ```
+
+    The application will start on http://localhost:3000
+  </Step>
+
+  <Step title="Configure API connection">
+    Open http://localhost:3000 in your browser. On the home page, configure the API settings:
+
+    - **Host**: `localhost`
+    - **Port**: `9000`
+
+    Click **Save** to store the configuration.
+  </Step>
+
+  <Step title="View your pipeline">
+    Click the **Pipeline** tab to see your pipeline visualization! You'll see:
+
+    - Interactive node graph showing elements and connections
+    - Element properties and state information
+    - Real-time updates as your pipeline runs
+
+    <Tip>
+      Try clicking on elements to inspect their properties, or use the controls to change pipeline state.
+    </Tip>
+  </Step>
+</Steps>
+
+## Test the API
+
+Once your server is running, you can interact with it via REST API:
+
+```javascript
+// Get all pipelines
+const pipelines = await fetch('http://localhost:9000/gstaudit/GstAudit/pipelines')
+  .then(res => res.json());
+
+console.log('Found pipelines:', pipelines);
+
+// Control pipeline state
+const pipeline = pipelines[0];
+await fetch(`http://localhost:9000/girest/Gst/Element/${pipeline.ptr}/set_state?state=4`);
+// state: 1=NULL, 2=READY, 3=PAUSED, 4=PLAYING
+```
+
+## Next Steps
+
+Now that you have GstAudit running, explore these features:
+
+<CardGroup cols={2}>
+  <Card title="Web Application" icon="window" href="/features/web-application">
+    Learn about the Next.js app architecture and React Flow integration
+  </Card>
+  <Card title="Auditing Pipelines" icon="magnifying-glass" href="/guides/auditing-pipelines">
+    Master pipeline inspection and state control
+  </Card>
+  <Card title="TypeScript Bindings" icon="code" href="/features/typescript-bindings">
+    Use auto-generated type-safe bindings in your code
+  </Card>
+  <Card title="REST API" icon="plug" href="/api/rest-endpoints">
+    Explore the complete REST API reference
+  </Card>
+</CardGroup>
+
+## Troubleshooting
+
+<AccordionGroup>
+  <Accordion title="Server fails to attach to process">
+    If you see "Failed to attach" errors, you may need to run the server with elevated permissions:
+
+    ```bash
+    sudo poetry run python gstaudit_server/app.py --pid <PID>
+    ```
+
+    Or adjust ptrace permissions: `echo 0 | sudo tee /proc/sys/kernel/yama/ptrace_scope`
+  </Accordion>
+
+  <Accordion title="Web app can't connect to server">
+    Verify:
+    - Server is running on port 9000
+    - No firewall blocking localhost:9000
+    - API configuration in web app matches server (host: localhost, port: 9000)
+  </Accordion>
+
+  <Accordion title="No pipelines found">
+    Ensure:
+    - Your GStreamer pipeline is still running
+    - You attached to the correct PID
+    - The process is actually a GStreamer application (not just gst-launch-1.0 wrapper)
+  </Accordion>
+
+  <Accordion title="Module import errors">
+    If you see Python import errors, ensure all dependencies are installed:
+
+    ```bash
+    cd girest && poetry install
+    cd ../gstaudit-server && poetry install
+    ```
+  </Accordion>
+</AccordionGroup>

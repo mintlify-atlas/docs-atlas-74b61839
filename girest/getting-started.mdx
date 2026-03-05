@@ -1,0 +1,399 @@
+---
+title: Getting Started with GIRest
+description: Install GIRest and expose GObject APIs as REST endpoints
+---
+
+# Getting Started
+
+This guide walks you through installing GIRest, launching the REST API server, and making your first API calls.
+
+## Prerequisites
+
+- Python 3.10 or later
+- [Poetry](https://python-poetry.org/) for dependency management
+- A running GObject-based application to instrument
+- [Frida](https://frida.re) (installed via Poetry)
+
+<Note>
+For GStreamer examples, you'll need GStreamer 1.0 installed on your system.
+</Note>
+
+## Installation
+
+<Steps>
+  <Step title="Clone the Repository">
+    ```bash
+    git clone https://github.com/yourusername/girest.git
+    cd girest
+    ```
+  </Step>
+  
+  <Step title="Install Dependencies">
+    Use Poetry to install all required packages:
+    ```bash
+    poetry install
+    ```
+    
+    This installs:
+    - `frida` - Dynamic instrumentation framework
+    - `connexion[uvicorn]` - OpenAPI framework with async server
+    - `apispec` - OpenAPI schema generation
+    - `PyGObject` - GObject introspection bindings
+    - `uritemplate` - URI template parsing
+  </Step>
+  
+  <Step title="Verify Installation">
+    Check that GIRest is installed correctly:
+    ```bash
+    poetry run python3 girest-frida.py --help
+    ```
+    
+    You should see the help message with available options.
+  </Step>
+</Steps>
+
+## Running GIRest
+
+### Example: Auditing a GStreamer Pipeline
+
+<Steps>
+  <Step title="Launch Your Application">
+    Start a GStreamer pipeline in a separate terminal:
+    ```bash
+    gst-launch-1.0 videotestsrc ! fakesink
+    ```
+    
+    This creates a simple pipeline with a video test source and a fake sink.
+  </Step>
+  
+  <Step title="Get the Process ID">
+    Find the PID of the running process:
+    ```bash
+    ps aux | grep gst-launch
+    # Or use pgrep
+    pgrep gst-launch
+    ```
+    
+    Note the PID number (e.g., `12345`).
+  </Step>
+  
+  <Step title="Launch GIRest">
+    Start the GIRest server, attaching to your process:
+    ```bash
+    poetry run python3 girest-frida.py --pid 12345 Gst 1.0
+    ```
+    
+    <Accordion title="Command Line Options">
+    - `--pid PID` - Process ID to instrument (required)
+    - `--port PORT` - Server port (default: 9000)
+    - `--sse-buffer-size SIZE` - SSE event buffer size (default: 100)
+    - `namespace` - GObject namespace (e.g., `Gst`, `GLib`, `Gtk`)
+    - `version` - Namespace version (e.g., `1.0`, `2.0`)
+    </Accordion>
+    
+    You should see output indicating the server is running:
+    ```
+    INFO: Started server process
+    INFO: Waiting for application startup.
+    INFO: Application startup complete.
+    INFO: Uvicorn running on http://127.0.0.1:9000
+    ```
+  </Step>
+</Steps>
+
+## Using the Swagger UI
+
+GIRest automatically provides an interactive Swagger UI for exploring the API:
+
+<Steps>
+  <Step title="Open the Swagger UI">
+    Navigate to the UI endpoint in your browser:
+    ```
+    http://127.0.0.1:9000/ui
+    ```
+  </Step>
+  
+  <Step title="Explore Available Endpoints">
+    The UI shows all available endpoints organized by GObject type:
+    - **GstElement** - Pipeline element operations
+    - **GstBin** - Container operations
+    - **GObjectObject** - Base object operations
+    - And many more...
+  </Step>
+  
+  <Step title="Test an Endpoint">
+    Try calling the `get_pipelines` endpoint:
+    
+    1. Find `GET /GIRest/pipelines` in the UI
+    2. Click "Try it out"
+    3. Click "Execute"
+    4. View the response showing all running pipelines
+  </Step>
+</Steps>
+
+<Info>
+The Swagger UI is provided by Connexion and automatically stays in sync with your OpenAPI schema.
+</Info>
+
+## Making API Calls
+
+### Using cURL
+
+List all pipelines:
+
+```bash
+curl http://localhost:9000/GIRest/pipelines
+```
+
+Response:
+```json
+[
+  {
+    "name": "pipeline0",
+    "ptr": "0x7f8a4c001020"
+  }
+]
+```
+
+Pause a pipeline:
+
+```bash
+curl "http://localhost:9000/Gst/Element/0x7f8a4c001020/set_state?state=paused"
+```
+
+### Using JavaScript/Fetch
+
+Create a simple script to control your pipeline:
+
+```javascript girest-example.js
+const getPipelines = async () => {
+  const response = await fetch("http://localhost:9000/GIRest/pipelines");
+  const json = await response.json();
+  return json;
+};
+
+const setState = async (pipelineObj, state) => {
+  const response = await fetch(
+    `http://localhost:9000/Gst/Element/${pipelineObj.ptr}/set_state?state=${state}`
+  );
+  return await response.json();
+};
+
+async function main() {
+  const pipelines = await getPipelines();
+  
+  for (const p of pipelines) {
+    console.log(`Pipeline: ${p.name} at ${p.ptr}`);
+    
+    // Pause the pipeline
+    console.log(`Pausing ${p.name}...`);
+    await setState(p, "paused");
+    
+    // Wait 2 seconds
+    await new Promise(resolve => setTimeout(resolve, 2000));
+    
+    // Resume playing
+    console.log(`Resuming ${p.name}...`);
+    await setState(p, "playing");
+  }
+}
+
+main();
+```
+
+Run with Node.js:
+```bash
+node girest-example.js
+```
+
+## Understanding Pointer Types
+
+GIRest uses a special `Pointer` schema that accepts two formats:
+
+<CodeGroup>
+```bash Hex String (Recommended)
+curl "http://localhost:9000/Gst/Element/0x7f8a4c001020/get_name"
+```
+
+```bash Decimal Integer
+curl "http://localhost:9000/Gst/Element/140236188729376/get_name"
+```
+</CodeGroup>
+
+The OpenAPI schema for pointers:
+
+```json
+{
+  "type": "string",
+  "pattern": "^0x[0-9a-fA-F]+$|^[0-9]+$"
+}
+```
+
+<Note>
+Hex strings starting with `0x` are easier to read and match the output from GIRest.
+</Note>
+
+## Working with Enums
+
+GIRest exposes enums as string values in the REST API:
+
+```bash
+# Set element state using enum name
+curl "http://localhost:9000/Gst/Element/{ptr}/set_state?state=playing"
+```
+
+Valid state values (from `GstState` enum):
+- `void-pending`
+- `null`
+- `ready`
+- `paused`
+- `playing`
+
+The API validates enum values against the schema:
+
+```json
+{
+  "name": "state",
+  "in": "query",
+  "required": true,
+  "schema": {
+    "$ref": "#/components/schemas/GstState"
+  }
+}
+```
+
+## Output Arguments
+
+Many GObject functions have output arguments that are returned in the response:
+
+```bash
+# get_state returns both return value and out parameters
+curl "http://localhost:9000/Gst/Element/{ptr}/get_state?timeout=0"
+```
+
+Response includes all output values:
+```json
+{
+  "return": "success",
+  "state": "playing",
+  "pending": "void-pending"
+}
+```
+
+<Accordion title="How Output Arguments Work">
+GIRest analyzes the GIRepository function signature to identify:
+- Return value (if not void)
+- Output arguments (`GIRepository.Direction.OUT`)
+- In-out arguments (`GIRepository.Direction.INOUT`)
+
+All are included in the response object.
+</Accordion>
+
+## Tools and Utilities
+
+### Schema Dumper
+
+Export the OpenAPI schema to a JSON file:
+
+```bash
+poetry run python3 girest-dump-schema.py Gst 1.0 -o gst-schema.json
+```
+
+This is useful for:
+- Documentation generation
+- Client code generation
+- Schema inspection and debugging
+
+### TypeScript Client Generator
+
+Generate type-safe TypeScript bindings:
+
+```bash
+poetry run python3 girest-client-generator.py Gst 1.0 \
+  --base-url http://localhost:9000 \
+  -o gst.ts
+```
+
+This creates a TypeScript file with:
+- Type-safe class definitions
+- Automatic callback handling
+- Proper inheritance hierarchies
+- IntelliSense support
+
+Example usage:
+
+```typescript
+import { Gst } from "./gst";
+
+// Type-safe API calls with autocompletion
+const factory = Gst.ElementFactory;
+const element = await factory.make("videotestsrc", "src");
+await element.set_state(Gst.State.PLAYING);
+```
+
+<Info>
+See the [TypeScript Client Generator documentation](design/README-client-generator.md) for more details on callback support and advanced features.
+</Info>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Architecture Deep Dive" icon="sitemap" href="/girest/architecture">
+    Learn how GIRest works under the hood
+  </Card>
+  
+  <Card title="Callback Implementation" icon="arrows-split-up-and-left" href="design/CALLBACK_IMPLEMENTATION.md">
+    Understand how callbacks work via Server-Sent Events
+  </Card>
+  
+  <Card title="Generic Constructors" icon="plus" href="design/GENERIC_CONSTRUCTORS.md">
+    Learn about generic `new`/`free` for structs
+  </Card>
+  
+  <Card title="URI Template Parsing" icon="link" href="design/URI_TEMPLATE_PARSING.md">
+    Explore custom URI parsing for complex types
+  </Card>
+</CardGroup>
+
+## Troubleshooting
+
+<AccordionGroup>
+  <Accordion title="Cannot attach to process">
+    **Error:** `Failed to attach: unable to access process with pid X`
+    
+    **Solution:** Run GIRest with sufficient privileges:
+    ```bash
+    sudo poetry run python3 girest-frida.py --pid 12345 Gst 1.0
+    ```
+    
+    Or adjust ptrace permissions:
+    ```bash
+    echo 0 | sudo tee /proc/sys/kernel/yama/ptrace_scope
+    ```
+  </Accordion>
+  
+  <Accordion title="Module not found errors">
+    **Error:** `ModuleNotFoundError: No module named 'gi'`
+    
+    **Solution:** Ensure PyGObject is installed system-wide:
+    ```bash
+    # Ubuntu/Debian
+    sudo apt-get install python3-gi
+    
+    # Fedora
+    sudo dnf install python3-gobject
+    
+    # macOS
+    brew install pygobject3
+    ```
+  </Accordion>
+  
+  <Accordion title="Process crashes when attached">
+    **Issue:** The target process crashes when GIRest attaches.
+    
+    **Solution:** Some applications don't handle Frida instrumentation well. Try:
+    - Using a debug build of the application
+    - Reducing the SSE buffer size: `--sse-buffer-size 10`
+    - Checking Frida version compatibility
+  </Accordion>
+</AccordionGroup>

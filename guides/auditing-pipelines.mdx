@@ -1,0 +1,517 @@
+---
+title: Auditing Pipelines
+description: Learn how to audit running GStreamer pipelines with GstAudit
+---
+
+This guide covers the complete workflow for auditing live GStreamer pipelines using GstAudit, from starting a pipeline to inspecting elements and controlling state.
+
+## Overview
+
+The auditing workflow consists of the following steps:
+
+1. Start a GStreamer pipeline
+2. Get the process ID (PID)
+3. Launch the GstAudit server with girest-frida
+4. Connect from the web application
+5. Inspect pipeline topology and elements
+6. Control pipeline state and properties
+
+## Starting a GStreamer Pipeline
+
+First, you need a running GStreamer application to audit. You can use any GStreamer application or `gst-launch-1.0` for testing.
+
+### Example Pipelines
+
+<CodeGroup>
+```bash Simple Video Test
+# A simple pipeline with video test source and fake sink
+gst-launch-1.0 videotestsrc ! fakesink
+```
+
+```bash Video with Autovideosink
+# Display video test pattern
+gst-launch-1.0 videotestsrc ! autovideosink
+```
+
+```bash Video File Playback
+# Play a video file
+gst-launch-1.0 filesrc location=video.mp4 ! decodebin ! autovideosink
+```
+
+```bash Complex Pipeline
+# More complex pipeline with multiple branches
+gst-launch-1.0 videotestsrc ! tee name=t \
+  t. ! queue ! videoconvert ! autovideosink \
+  t. ! queue ! videoconvert ! fakesink
+```
+</CodeGroup>
+
+<Tip>
+  Keep the pipeline running in a terminal window. You'll need to get its PID in the next step.
+</Tip>
+
+## Getting the Process ID
+
+Once your pipeline is running, you need to find its process ID (PID).
+
+<Steps>
+  <Step title="Find the PID using ps">
+    Use `ps` to find the GStreamer process:
+
+    ```bash
+    ps aux | grep gst-launch
+    ```
+
+    Look for the line containing your pipeline command. The second column is the PID.
+  </Step>
+
+  <Step title="Alternative: Use pgrep">
+    ```bash
+    pgrep -f gst-launch-1.0
+    ```
+
+    This will output just the PID number.
+  </Step>
+
+  <Step title="Note the PID">
+    Save the PID for the next step. For example: `12345`
+  </Step>
+</Steps>
+
+<Note>
+  If you're auditing a custom GStreamer application (not `gst-launch-1.0`), use the appropriate process name or search for your application binary.
+</Note>
+
+## Launching the GstAudit Server
+
+The GstAudit server uses girest-frida to attach to your running pipeline and expose a REST API.
+
+<Steps>
+  <Step title="Navigate to gstaudit-server directory">
+    ```bash
+    cd gstaudit-server
+    ```
+  </Step>
+
+  <Step title="Start the server with the PID">
+    Replace `<PID>` with the actual process ID from the previous step:
+
+    ```bash
+    poetry run python gstaudit_server/app.py --pid <PID>
+    ```
+
+    For example:
+    ```bash
+    poetry run python gstaudit_server/app.py --pid 12345
+    ```
+  </Step>
+
+  <Step title="Verify server is running">
+    You should see output indicating the server has started:
+
+    ```
+    INFO:     Started server process
+    INFO:     Waiting for application startup.
+    INFO:     Application startup complete.
+    INFO:     Uvicorn running on http://0.0.0.0:9000
+    ```
+  </Step>
+
+  <Step title="Check Swagger UI (Optional)">
+    Open your browser and visit the Swagger endpoints to explore the API:
+
+    - GstAudit API: `http://localhost:9000/gstaudit/ui/`
+    - GIRest API: `http://localhost:9000/girest/ui/`
+  </Step>
+</Steps>
+
+<Warning>
+  On some systems, Frida may require additional permissions to attach to processes. If you encounter "Failed to attach" errors, see the [Installation troubleshooting section](/guides/installation#troubleshooting).
+</Warning>
+
+### Custom Port
+
+If port 9000 is already in use, specify a different port:
+
+```bash
+poetry run python gstaudit_server/app.py --pid <PID> --port 8080
+```
+
+Remember to update your web application configuration to match the custom port.
+
+## Connecting from the Web Application
+
+Now that the server is running, you can connect to it from the GstAudit web application.
+
+<Steps>
+  <Step title="Start the web application">
+    In a new terminal, navigate to the gstaudit directory and start the development server:
+
+    ```bash
+    cd gstaudit
+    npm run dev
+    ```
+  </Step>
+
+  <Step title="Open the application">
+    Open your browser and navigate to:
+
+    ```
+    http://localhost:3000
+    ```
+  </Step>
+
+  <Step title="Configure API settings">
+    On the home page, verify or update the API configuration:
+
+    - **Host**: `localhost` (or the IP address of your server)
+    - **Port**: `9000` (or your custom port)
+
+    Click "Save Configuration" if you made changes.
+  </Step>
+
+  <Step title="Navigate to Pipeline Viewer">
+    Click on the "Pipeline Viewer" card or navigate to:
+
+    ```
+    http://localhost:3000/pipeline
+    ```
+  </Step>
+</Steps>
+
+## Inspecting Pipeline Topology
+
+The Pipeline Viewer displays an interactive graph of your GStreamer pipeline.
+
+### Understanding the Visualization
+
+The pipeline is visualized using React Flow with automatic layout:
+
+- **Elements**: Represented as nodes (e.g., `videotestsrc0`, `fakesink0`)
+- **Pads**: Elements can have multiple pads (source pads and sink pads)
+- **Links**: Connections between pads are shown as edges
+- **Layout**: Automatically arranged using the ELK (Eclipse Layout Kernel) algorithm
+
+### Interacting with the Graph
+
+<Steps>
+  <Step title="Pan and zoom">
+    - Click and drag to pan around the graph
+    - Use mouse wheel to zoom in/out
+    - Double-click an element to focus on it
+  </Step>
+
+  <Step title="Select elements">
+    Click on any element node to select it. The element's details will appear in the inspector panel.
+  </Step>
+
+  <Step title="View element properties">
+    When an element is selected, you can view:
+    - Element name and type
+    - Current state
+    - Properties and their values
+    - Pads and capabilities
+  </Step>
+</Steps>
+
+## Inspecting Element Details
+
+The element inspector provides detailed information about selected elements.
+
+### Element Properties
+
+View and modify element properties in real-time:
+
+```typescript
+// Example: Get element properties via the API
+import { GstElement } from '@/lib/gst';
+
+const element = new GstElement();
+element.ptr = "0x12345678"; // From server response
+
+// Query properties
+const name = await element.get_name();
+const state = await element.get_state(0);
+```
+
+### Common Element Operations
+
+<Accordion title="Getting element name">
+  ```typescript
+  const name = await element.get_name();
+  console.log(`Element name: ${name}`);
+  ```
+</Accordion>
+
+<Accordion title="Querying element state">
+  ```typescript
+  // Get current state (timeout in nanoseconds, 0 = return immediately)
+  const stateResult = await element.get_state(0);
+  console.log(`Current state: ${stateResult.state}`);
+  ```
+</Accordion>
+
+<Accordion title="Listing element pads">
+  ```typescript
+  // Iterate through pads (requires additional API calls)
+  const pads = await element.iterate_pads();
+  ```
+</Accordion>
+
+## Controlling Pipeline State
+
+You can control the state of the entire pipeline or individual elements.
+
+### GStreamer States
+
+GStreamer elements can be in one of the following states:
+
+- **NULL** (0): Default state, no resources allocated
+- **READY** (1): Resources allocated, ready to process
+- **PAUSED** (2): Ready to process data, but not processing
+- **PLAYING** (3): Processing data
+
+### Changing Pipeline State
+
+<Steps>
+  <Step title="Get the pipeline element">
+    First, fetch the list of pipelines from the GstAudit API:
+
+    ```typescript
+    import { getConfig } from '@/lib/config';
+
+    const config = getConfig();
+    const response = await fetch(`${config.gstauditBaseUrl}/GstAudit/pipelines`);
+    const pipelines = await response.json();
+    
+    // Get the first pipeline
+    const pipeline = pipelines[0];
+    console.log(`Pipeline: ${pipeline.name} at ${pipeline.ptr}`);
+    ```
+  </Step>
+
+  <Step title="Create element instance">
+    ```typescript
+    import { GstElement } from '@/lib/gst';
+
+    const element = new GstElement();
+    element.ptr = pipeline.ptr;
+    ```
+  </Step>
+
+  <Step title="Change state">
+    ```typescript
+    // Pause the pipeline (state = 2)
+    await element.set_state(2);
+    
+    // Resume playing (state = 3)
+    await element.set_state(3);
+    
+    // Stop the pipeline (state = 0)
+    await element.set_state(0);
+    ```
+  </Step>
+</Steps>
+
+### State Change Example
+
+Here's a complete example of controlling pipeline state:
+
+```typescript
+import { getConfig } from '@/lib/config';
+import { GstElement } from '@/lib/gst';
+
+const getPipelines = async () => {
+  const config = getConfig();
+  const response = await fetch(`${config.gstauditBaseUrl}/GstAudit/pipelines`);
+  const json = await response.json();
+  return json;
+};
+
+const pause = async (pipelineObj: any) => {
+  const element = new GstElement();
+  element.ptr = pipelineObj.ptr;
+  await element.set_state(2); // PAUSED
+};
+
+const play = async (pipelineObj: any) => {
+  const element = new GstElement();
+  element.ptr = pipelineObj.ptr;
+  await element.set_state(3); // PLAYING
+};
+
+async function main() {
+  const pipelines = await getPipelines();
+  for (const p of pipelines) {
+    console.log(`Pausing ${p.name} at ${p.ptr}`);
+    await pause(p);
+    
+    // Wait 2 seconds
+    await new Promise(resolve => setTimeout(resolve, 2000));
+    
+    console.log(`Resuming ${p.name}`);
+    await play(p);
+  }
+}
+
+main();
+```
+
+## Advanced Operations
+
+### Sending Events
+
+Send GStreamer events to elements:
+
+```typescript
+// Send EOS (End of Stream) event
+await element.send_event(eosEvent);
+
+// Send seek event
+await element.send_event(seekEvent);
+```
+
+### Querying Duration and Position
+
+```typescript
+// Query pipeline duration (in nanoseconds)
+const duration = await element.query_duration(/* format */);
+
+// Query current position
+const position = await element.query_position(/* format */);
+```
+
+### Working with Pads
+
+```typescript
+import { GstPad } from '@/lib/gst';
+
+const pad = new GstPad();
+pad.ptr = "0x87654321";
+
+// Get pad capabilities
+const caps = await pad.get_current_caps();
+
+// Check if pad is linked
+const isLinked = await pad.is_linked();
+```
+
+## Debugging and Logging
+
+GstAudit provides a Debug Logs viewer for inspecting GStreamer debug output.
+
+<Steps>
+  <Step title="Navigate to Debug Logs">
+    From the home page, click on "Debug Logs" or navigate to:
+
+    ```
+    http://localhost:3000/logs
+    ```
+  </Step>
+
+  <Step title="Register log callback">
+    The application uses callbacks to receive log messages in real-time:
+
+    ```typescript
+    import { Gst } from '@/lib/gst';
+
+    function onLog(
+      category: any,
+      level: any,
+      file: string,
+      func: string,
+      line: number,
+      obj: any,
+      message: any
+    ) {
+      console.log(`${file}:${line} ${func}() - ${message}`);
+    }
+
+    // Register the callback
+    await Gst.debug_add_log_function(onLog);
+    ```
+  </Step>
+
+  <Step title="View logs in real-time">
+    As the pipeline runs, debug messages will appear in the log viewer.
+  </Step>
+</Steps>
+
+<Note>
+  The callback system uses EventSource (Server-Sent Events) to receive log messages from the server. The TypeScript bindings automatically handle callback registration and dispatching.
+</Note>
+
+## Troubleshooting
+
+<Accordion title="Pipeline not appearing in the list">
+  If your pipeline doesn't appear in the Pipeline Viewer:
+
+  1. Verify the server is running and attached to the correct PID
+  2. Check that the pipeline is actually running (not in NULL state)
+  3. Ensure the API configuration in the web app matches the server address
+  4. Check the browser console and server logs for errors
+</Accordion>
+
+<Accordion title="Cannot change element state">
+  State changes may fail if:
+
+  - The element is locked by another operation
+  - The state transition is not valid for the current state
+  - Required resources are not available
+
+  Check the server logs for detailed error messages from GStreamer.
+</Accordion>
+
+<Accordion title="Frida detaches from process">
+  If Frida loses connection to the process:
+
+  - The target process may have crashed or exited
+  - Frida may have been killed by the system
+  - Check system logs and Frida error messages
+
+  Restart both the pipeline and the GstAudit server.
+</Accordion>
+
+<Accordion title="CORS errors in browser">
+  If you see CORS errors in the browser console:
+
+  - Verify the server is running with CORS enabled (it should be by default)
+  - Check that you're using the correct host and port in the API configuration
+  - Ensure the server is accessible from your browser (not blocked by firewall)
+</Accordion>
+
+## Best Practices
+
+<Steps>
+  <Step title="Start simple">
+    Begin with simple pipelines like `videotestsrc ! fakesink` to familiarize yourself with the auditing workflow.
+  </Step>
+
+  <Step title="Monitor server logs">
+    Keep an eye on the GstAudit server terminal for errors and debugging information.
+  </Step>
+
+  <Step title="Use Swagger UI for exploration">
+    The Swagger UI at `http://localhost:9000/girest/ui/` is excellent for exploring available API endpoints and testing requests.
+  </Step>
+
+  <Step title="Handle errors gracefully">
+    Always wrap API calls in try-catch blocks to handle network errors and API failures:
+
+    ```typescript
+    try {
+      await element.set_state(3);
+    } catch (error) {
+      console.error('Failed to change state:', error);
+    }
+    ```
+  </Step>
+
+  <Step title="Clean up resources">
+    When done auditing, stop the GstAudit server (Ctrl+C) and the pipeline.
+  </Step>
+</Steps>
+
+<Tip>
+  For complex pipelines, use the graph visualization to understand the topology before making changes. The automatic layout makes it easy to see the data flow.
+</Tip>

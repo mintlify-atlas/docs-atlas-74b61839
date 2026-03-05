@@ -1,0 +1,138 @@
+---
+title: Introduction
+description: Audit and visualize GStreamer pipelines in real-time with an interactive web interface
+---
+
+<div style={{backgroundColor: '#FFFFFF', padding: '4rem 0', textAlign: 'center'}}>
+  <h1 style={{fontSize: '48px', fontWeight: '400', fontFamily: 'Inter', color: '#5B4B56', marginBottom: '1.5rem'}}>
+    GstAudit
+  </h1>
+  <p style={{fontSize: '20px', fontFamily: 'Inter', color: '#5B4B56', maxWidth: '800px', margin: '0 auto 2rem'}}>
+    A Next.js + TypeScript + React + React Flow application for auditing and visualizing GStreamer pipelines in real-time
+  </p>
+  <div style={{display: 'flex', gap: '1rem', justifyContent: 'center', marginTop: '2rem'}}>
+    <a href="/quickstart" style={{
+      padding: '0.75rem 1.5rem',
+      backgroundColor: 'transparent',
+      color: '#F15A4A',
+      border: '1px solid #F15A4A',
+      borderRadius: '0px',
+      textDecoration: 'none',
+      fontFamily: 'Inter',
+      fontWeight: '700',
+      fontSize: '14px'
+    }}>
+      Get Started
+    </a>
+    <a href="https://github.com/fluendo/gst-audit" style={{
+      padding: '0.75rem 1.5rem',
+      backgroundColor: 'transparent',
+      color: '#4a3f4a',
+      border: '1px solid #4a3f4a',
+      borderRadius: '0px',
+      textDecoration: 'none',
+      fontFamily: 'Inter',
+      fontWeight: '700',
+      fontSize: '14px'
+    }}>
+      View on GitHub
+    </a>
+  </div>
+</div>
+
+## Overview
+
+GstAudit is a powerful web-based tool for inspecting and controlling running GStreamer pipelines. Built with modern web technologies and powered by Frida's dynamic instrumentation framework, it provides real-time visibility into your multimedia pipelines through an intuitive visual interface.
+
+<img src="https://github.com/user-attachments/assets/efa51294-d61d-4bcd-a450-b8dd47dde3b5" alt="GstAudit Pipeline Visualization" />
+
+## Key Features
+
+<CardGroup cols={2}>
+  <Card title="Real-time Visualization" icon="diagram-project" href="/features/pipeline-visualization">
+    Interactive node-based pipeline topology using React Flow for instant visual feedback
+  </Card>
+  <Card title="TypeScript Bindings" icon="code" href="/features/typescript-bindings">
+    Auto-generated type-safe bindings from GStreamer introspection data
+  </Card>
+  <Card title="Live Auditing" icon="magnifying-glass" href="/guides/auditing-pipelines">
+    Inspect and control running pipelines via Frida without recompiling
+  </Card>
+  <Card title="REST API Integration" icon="plug" href="/api/rest-endpoints">
+    Full REST API for GStreamer control powered by GIRest framework
+  </Card>
+</CardGroup>
+
+## Architecture
+
+GstAudit consists of three main components that work together to provide a complete auditing solution:
+
+### GstAudit Web Application
+
+A Next.js 15 application with TypeScript and React Flow that provides the visual interface. Features include:
+
+- Interactive pipeline visualization with automatic layout
+- Real-time element inspection and state monitoring
+- Configurable API connection settings
+- Responsive design with Tailwind CSS
+
+[Learn more about the Web Application](/features/web-application)
+
+### GstAudit Server
+
+A Python-based REST API server that exposes GStreamer pipeline endpoints. It extends the GIRest framework with GStreamer-specific functionality:
+
+- Pipeline enumeration and control
+- Element state management
+- Property inspection and modification
+- Swagger UI at `/gstaudit/ui`
+
+[Learn more about the Server](/features/server)
+
+### GIRest Framework
+
+The underlying framework that uses Frida to attach to running processes and expose GObject-based APIs as REST endpoints:
+
+- GObject introspection to REST API conversion
+- Automatic TypeScript client generation
+- Callback support via Server-Sent Events
+- Generic constructors and memory management
+
+[Learn more about GIRest](/girest/overview)
+
+## Use Cases
+
+<AccordionGroup>
+  <Accordion title="Pipeline Debugging">
+    Visualize complex pipeline topologies to understand element connections and data flow. Inspect element states, properties, and capabilities without modifying source code.
+  </Accordion>
+  <Accordion title="Live Monitoring">
+    Monitor running production pipelines in real-time. Track state changes, inspect property values, and control pipeline behavior through the web interface.
+  </Accordion>
+  <Accordion title="Development & Testing">
+    Rapidly prototype and test GStreamer pipelines by dynamically adjusting properties and states. Use the TypeScript bindings to build custom automation tools.
+  </Accordion>
+  <Accordion title="Integration Testing">
+    Leverage the REST API to integrate GStreamer pipeline control into your CI/CD workflows and automated test suites.
+  </Accordion>
+</AccordionGroup>
+
+## Technologies
+
+GstAudit is built with modern, production-ready technologies:
+
+- **Next.js 15** - React framework with App Router for optimal performance
+- **TypeScript** - Type-safe development across the entire stack
+- **React Flow** - Interactive node-based diagrams for pipeline visualization
+- **Frida** - Dynamic instrumentation toolkit for runtime introspection
+- **Python 3.10+** - Backend server with Poetry dependency management
+- **Connexion** - OpenAPI-first REST API framework
+- **Tailwind CSS** - Utility-first CSS framework for rapid UI development
+
+## Getting Started
+
+Ready to start auditing your GStreamer pipelines? Follow our quickstart guide to get up and running in minutes.
+
+<Card title="Quickstart Guide" icon="rocket" href="/quickstart">
+  Install dependencies, start your first pipeline audit, and explore the visualization
+</Card>

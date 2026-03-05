@@ -1,0 +1,302 @@
+---
+title: 'Web Application'
+description: 'Next.js web application for real-time GStreamer pipeline visualization and auditing'
+---
+
+## Overview
+
+The GstAudit web application is a modern Next.js + TypeScript + React application that provides real-time visualization and auditing of GStreamer pipelines. Built with React Flow for interactive topology visualization, it offers a comprehensive interface for inspecting running pipelines, browsing element factories, and controlling playback.
+
+<Info>
+  The web application runs in development mode on **http://localhost:3000** and communicates with the GstAudit server (default: **localhost:9000**).
+</Info>
+
+## Architecture
+
+### Technology Stack
+
+<CardGroup cols={2}>
+  <Card title="Next.js 15" icon="react">
+    React framework with App Router for server-side rendering and client-side navigation
+  </Card>
+  <Card title="TypeScript" icon="code">
+    Type-safe development with auto-generated bindings from GStreamer introspection
+  </Card>
+  <Card title="React Flow" icon="diagram-project">
+    Interactive node-based diagrams for pipeline topology visualization
+  </Card>
+  <Card title="Material-UI" icon="palette">
+    Component library for consistent UI elements and tree views
+  </Card>
+</CardGroup>
+
+### Project Structure
+
+```
+gstaudit/
+├── app/                      # Next.js app directory
+│   ├── layout.tsx           # Root layout with metadata
+│   ├── page.tsx             # Home page with API configuration
+│   ├── pipeline/            # Pipeline visualization
+│   │   └── page.tsx
+│   └── logs/                # Debug logs viewer
+│       └── page.tsx
+├── components/               # React components
+│   ├── ElementNode.tsx      # Element visualization
+│   ├── GroupNode.tsx        # Bin/group container
+│   ├── LinkEdge.tsx         # Pad connections
+│   ├── PadHandle.tsx        # Pad rendering
+│   ├── PipelineGraph.tsx    # React Flow integration
+│   ├── PipelineTreeView.tsx # Hierarchical tree
+│   ├── FactoriesTreeView.tsx# Factory browser
+│   └── ObjectDetails.tsx    # Property inspector
+├── lib/                      # Core library code
+│   ├── config.ts            # API configuration
+│   ├── gst.ts               # Generated TypeScript bindings
+│   ├── layout.ts            # ELK.js layout engine
+│   ├── theme.ts             # Visual theme
+│   ├── ElementTreeManager.ts# Pipeline tree management
+│   └── FactoryTreeManager.ts# Factory catalog
+└── package.json
+```
+
+## Key Features
+
+### 1. API Configuration Management
+
+The application provides runtime configuration of the GstAudit server location:
+
+```typescript title="lib/config.ts"
+export interface GstAuditConfig {
+  host: string;
+  port: number;
+  gstauditBasePath: string;  // Default: '/gstaudit'
+  gstauditBaseUrl: string;
+  girestBasePath: string;     // Default: '/girest'
+  girestBaseUrl: string;
+}
+
+// Update configuration at runtime
+export function updateConfig(newConfig: Partial<GstAuditConfig>): void {
+  config = {
+    ...config,
+    ...newConfig,
+  };
+  
+  config.gstauditBaseUrl = `http://${config.host}:${config.port}${config.gstauditBasePath}`;
+  config.girestBaseUrl = `http://${config.host}:${config.port}${config.girestBasePath}`;
+  setApiConfig({host: config.host, port: config.port, basePath: config.girestBasePath});
+}
+```
+
+<Tabs>
+  <Tab title="Environment Variables">
+    Configure defaults using `.env.local`:
+    
+    ```bash
+    NEXT_PUBLIC_API_HOST=localhost
+    NEXT_PUBLIC_API_PORT=9000
+    ```
+  </Tab>
+  <Tab title="Runtime Updates">
+    Users can update the configuration from the home page without restarting:
+    
+    ```typescript
+    const handleSave = () => {
+      updateConfig({ host, port: parseInt(port) });
+      // API calls now use new server location
+    };
+    ```
+  </Tab>
+</Tabs>
+
+### 2. Pipeline Discovery and Loading
+
+The application discovers all running GStreamer pipelines in the target process:
+
+```typescript title="app/pipeline/page.tsx"
+const fetchPipelines = async () => {
+  setIsLoading(true);
+  setPipelineStatus('Fetching pipelines...');
+  
+  const response = await fetch(`${config.gstauditBaseUrl}/GstAudit/pipelines`);
+  const pipelinesData = await response.json();
+
+  const allPipelines: { name: string; ptr: string }[] = [];
+  for (const pipeline of pipelinesData) {
+    allPipelines.push({ name: pipeline.name, ptr: pipeline.ptr });
+  }
+
+  setPipelines(allPipelines);
+  setPipelineStatus(`Found ${allPipelines.length} pipeline(s)`);
+};
+```
+
+### 3. Element Tree Management
+
+The `ElementTreeManager` class recursively walks the pipeline structure and builds a hierarchical tree:
+
+```typescript
+export interface ElementTree {
+  id: string;              // Element pointer
+  name: string;            // Element name
+  element: GstElement;     // GStreamer element object
+  parent: ElementTree | null;
+  children: ElementTree[]; // Child elements (for bins)
+  pads: ElementPad[];      // All pads (sink and source)
+  level: number;           // Hierarchy depth
+}
+```
+
+<Note>
+  The tree manager reports progress via a status callback, updating the UI as it processes elements and pads.
+</Note>
+
+### 4. Factory Browser
+
+Browse all available GStreamer element factories organized by category:
+
+```typescript title="lib/FactoryTreeManager.ts"
+// Load factories from GStreamer registry
+const registry = await GstRegistry.get();
+const elementFactoryType = await GstElementFactory.get_type();
+const featureList = await registry.get_feature_list(elementFactoryType);
+
+// Build hierarchical tree based on factory 'klass' metadata
+// e.g., "Sink/Video" -> Sink -> Video
+const pathComponents = factory.klass.split('/').filter(c => c.trim());
+```
+
+### 5. Resizable Panel Layout
+
+The application uses `react-resizable-panels` for a flexible multi-panel interface:
+
+```tsx
+<PanelGroup direction="horizontal">
+  <Panel defaultSize={20} minSize={15} maxSize={30}>
+    {/* Left sidebar: Pipeline tree or Factory browser */}
+  </Panel>
+  
+  <PanelResizeHandle className="w-1 bg-gray-200..." />
+  
+  <Panel defaultSize={55} minSize={40}>
+    {/* Center: React Flow visualization */}
+  </Panel>
+  
+  <PanelResizeHandle />
+  
+  <Panel defaultSize={25} minSize={20} maxSize={40}>
+    {/* Right: Object details and properties */}
+  </Panel>
+</PanelGroup>
+```
+
+### 6. Tabbed Interface
+
+Vertical tabs switch between pipeline and factory views:
+
+```tsx
+<Tabs orientation="vertical" value={activeTab} onChange={handleTabChange}>
+  <Tab icon={<AccountTreeIcon />} aria-label="pipeline" />
+  <Tab icon={<FactoryIcon />} aria-label="factories" />
+</Tabs>
+
+{activeTab === 0 && (
+  <PipelineTreeView
+    treeManager={elementTreeManagerRef.current}
+    selectedElement={selectedElement}
+    onElementSelect={handleElementSelect}
+  />
+)}
+
+{activeTab === 1 && (
+  <FactoriesTreeView
+    treeManager={factoryTreeManagerRef.current}
+    selectedFactory={selectedFactory}
+    onFactorySelect={setSelectedFactory}
+  />
+)}
+```
+
+## Running the Application
+
+<Accordion title="Development Setup">
+  ### 1. Install Dependencies
+  
+  ```bash
+  cd gstaudit
+  npm install
+  ```
+  
+  ### 2. Start GStreamer Application
+  
+  ```bash
+  gst-launch-1.0 videotestsrc ! autovideosink
+  ```
+  
+  ### 3. Start GstAudit Server
+  
+  ```bash
+  cd gstaudit-server
+  poetry run python gstaudit_server/app.py --pid <PID> --port 9000
+  ```
+  
+  ### 4. Run Development Server
+  
+  ```bash
+  cd gstaudit
+  npm run dev
+  ```
+  
+  ### 5. Open Browser
+  
+  Navigate to **http://localhost:3000**
+</Accordion>
+
+## Build and Deploy
+
+```bash
+# Production build
+npm run build
+
+# Start production server
+npm start
+```
+
+<Note>
+  The application uses **Turbopack** for faster builds and hot module replacement during development.
+</Note>
+
+## Dependencies
+
+```json title="package.json"
+{
+  "dependencies": {
+    "@emotion/react": "^11.14.0",
+    "@emotion/styled": "^11.14.1",
+    "@mui/icons-material": "^7.3.5",
+    "@mui/material": "^7.3.5",
+    "@mui/x-tree-view": "^8.19.0",
+    "@xyflow/react": "^12.9.0",
+    "elkjs": "^0.11.0",
+    "next": "15.5.6",
+    "react": "19.1.0",
+    "react-dom": "19.1.0",
+    "react-resizable-panels": "^3.0.6"
+  }
+}
+```
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Pipeline Visualization" icon="diagram-project" href="/features/pipeline-visualization">
+    Learn about the React Flow topology view
+  </Card>
+  <Card title="TypeScript Bindings" icon="code" href="/features/typescript-bindings">
+    Explore auto-generated GStreamer bindings
+  </Card>
+  <Card title="Server API" icon="server" href="/features/server">
+    Understand the FastAPI backend
+  </Card>
+</CardGroup>

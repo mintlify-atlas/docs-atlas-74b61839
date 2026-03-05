@@ -1,0 +1,389 @@
+---
+title: Configuration
+description: Configure GstAudit environment variables and API settings
+---
+
+GstAudit uses a flexible configuration system that allows you to customize the API server location both at build time and runtime. This guide covers all configuration options.
+
+## Environment Variables
+
+The GstAudit web application supports environment variables for default API settings.
+
+### Available Environment Variables
+
+<ParamField path="NEXT_PUBLIC_API_HOST" type="string" default="localhost">
+  The hostname or IP address of the GstAudit server.
+</ParamField>
+
+<ParamField path="NEXT_PUBLIC_API_PORT" type="string" default="9000">
+  The port number where the GstAudit server is running.
+</ParamField>
+
+### Creating a Configuration File
+
+<Steps>
+  <Step title="Create .env.local file">
+    In the `gstaudit` directory, create a `.env.local` file for local development:
+
+    ```bash
+    cd gstaudit
+    touch .env.local
+    ```
+  </Step>
+
+  <Step title="Add environment variables">
+    Edit `.env.local` and add your configuration:
+
+    ```env .env.local
+    NEXT_PUBLIC_API_HOST=localhost
+    NEXT_PUBLIC_API_PORT=9000
+    ```
+
+    <Note>
+      The `NEXT_PUBLIC_` prefix is required for Next.js to expose these variables to the browser.
+    </Note>
+  </Step>
+
+  <Step title="Restart the development server">
+    If the server is already running, restart it to pick up the new configuration:
+
+    ```bash
+    npm run dev
+    ```
+  </Step>
+</Steps>
+
+### Environment-Specific Configuration
+
+You can create different configuration files for different environments:
+
+<CodeGroup>
+```env .env.local (Development)
+NEXT_PUBLIC_API_HOST=localhost
+NEXT_PUBLIC_API_PORT=9000
+```
+
+```env .env.production (Production)
+NEXT_PUBLIC_API_HOST=gstaudit-server.example.com
+NEXT_PUBLIC_API_PORT=443
+```
+
+```env .env.test (Testing)
+NEXT_PUBLIC_API_HOST=test-server
+NEXT_PUBLIC_API_PORT=8080
+```
+</CodeGroup>
+
+## Configuration Module
+
+The `lib/config.ts` module manages API configuration and provides functions to get and update settings at runtime.
+
+### Configuration Interface
+
+The configuration object has the following structure:
+
+```typescript lib/config.ts
+export interface GstAuditConfig {
+  host: string;
+  port: number;
+  gstauditBasePath: string;
+  gstauditBaseUrl: string;
+  girestBasePath: string;
+  girestBaseUrl: string;
+}
+```
+
+### Default Configuration
+
+The default configuration is initialized from environment variables:
+
+```typescript lib/config.ts
+let config: GstAuditConfig = {
+  host: process.env.NEXT_PUBLIC_API_HOST || 'localhost',
+  port: parseInt(process.env.NEXT_PUBLIC_API_PORT || '9000'),
+  gstauditBasePath: '/gstaudit',
+  girestBasePath: '/girest',
+  gstauditBaseUrl: '',
+  girestBaseUrl: '',
+};
+
+// Initialize the baseUrls
+config.gstauditBaseUrl = `http://${config.host}:${config.port}${config.gstauditBasePath}`;
+config.girestBaseUrl = `http://${config.host}:${config.port}${config.girestBasePath}`;
+```
+
+### Getting Current Configuration
+
+Use the `getConfig()` function to retrieve the current configuration:
+
+```typescript
+import { getConfig } from '@/lib/config';
+
+const config = getConfig();
+console.log(config.gstauditBaseUrl); // http://localhost:9000/gstaudit
+console.log(config.girestBaseUrl);   // http://localhost:9000/girest
+```
+
+### Updating Configuration at Runtime
+
+Use the `updateConfig()` function to change settings dynamically:
+
+```typescript
+import { updateConfig } from '@/lib/config';
+
+// Update host and port
+updateConfig({ 
+  host: '192.168.1.100', 
+  port: 8080 
+});
+
+// The baseUrls are automatically recalculated
+```
+
+<Note>
+  When you update the configuration, both `gstauditBaseUrl` and `girestBaseUrl` are automatically recalculated, and the API configuration is synchronized with the generated TypeScript bindings.
+</Note>
+
+## Runtime API Configuration
+
+The generated TypeScript bindings from `lib/gst.ts` support runtime configuration through `setApiConfig()` and `getApiConfig()` functions.
+
+### API Configuration Interface
+
+```typescript
+interface ApiConfig {
+  host: string;
+  port: number;
+  basePath: string;
+  baseUrl: string; // computed property
+}
+```
+
+### Setting API Configuration
+
+The `setApiConfig()` function allows you to change the server location at runtime:
+
+```typescript
+import { setApiConfig } from '@/lib/gst';
+
+setApiConfig({ 
+  host: '192.168.1.100', 
+  port: 8080, 
+  basePath: '/girest' 
+});
+```
+
+<Warning>
+  When the API configuration changes, the EventSource connection for callbacks is automatically closed and reopened with the new URL. Any active callbacks will continue to work with the new server location.
+</Warning>
+
+### Getting API Configuration
+
+```typescript
+import { getApiConfig } from '@/lib/gst';
+
+const apiConfig = getApiConfig();
+console.log(apiConfig.baseUrl); // http://192.168.1.100:8080/girest
+```
+
+### Synchronizing Configuration
+
+The `lib/config.ts` module automatically synchronizes with the generated bindings during initialization:
+
+```typescript lib/config.ts
+import { setApiConfig } from '@/lib/gst';
+
+// Sync configuration with generated bindings
+setApiConfig({
+  host: config.host, 
+  port: config.port, 
+  basePath: config.girestBasePath
+});
+```
+
+When you call `updateConfig()`, it also updates the API configuration:
+
+```typescript lib/config.ts
+export function updateConfig(newConfig: Partial<...>): void {
+  config = {
+    ...config,
+    ...newConfig,
+  };
+  
+  config.gstauditBaseUrl = `http://${config.host}:${config.port}${config.gstauditBasePath}`;
+  config.girestBaseUrl = `http://${config.host}:${config.port}${config.girestBasePath}`;
+  
+  // Sync with generated bindings
+  setApiConfig({
+    host: config.host, 
+    port: config.port, 
+    basePath: config.girestBasePath
+  });
+}
+```
+
+## UI Configuration
+
+The GstAudit home page (`app/page.tsx`) provides a user interface for changing the API configuration:
+
+<Steps>
+  <Step title="Open the GstAudit home page">
+    Navigate to `http://localhost:3000` in your browser.
+  </Step>
+
+  <Step title="Configure API settings">
+    In the "API Configuration" section, enter the host and port for your GstAudit server:
+
+    - **Host**: The hostname or IP address (e.g., `localhost`, `192.168.1.100`)
+    - **Port**: The port number (e.g., `9000`)
+  </Step>
+
+  <Step title="Save configuration">
+    Click the "Save Configuration" button. The page will display the updated API URLs:
+
+    - **Current GstAudit API**: `http://[host]:[port]/gstaudit`
+    - **Current GIRest API**: `http://[host]:[port]/girest`
+  </Step>
+</Steps>
+
+### Example UI Component
+
+Here's how the configuration UI is implemented:
+
+```tsx app/page.tsx
+'use client';
+
+import { useState } from 'react';
+import { getConfig, updateConfig } from '@/lib/config';
+
+export default function Home() {
+  const config = getConfig();
+  const [host, setHost] = useState(config.host);
+  const [port, setPort] = useState(config.port.toString());
+
+  const handleSave = () => {
+    updateConfig({ host, port: parseInt(port) });
+    alert('Configuration saved! API will now use: ' + getConfig().gstauditBaseUrl);
+  };
+
+  return (
+    <div>
+      <input
+        type="text"
+        value={host}
+        onChange={(e) => setHost(e.target.value)}
+        placeholder="localhost"
+      />
+      <input
+        type="number"
+        value={port}
+        onChange={(e) => setPort(e.target.value)}
+        placeholder="9000"
+      />
+      <button onClick={handleSave}>
+        Save Configuration
+      </button>
+    </div>
+  );
+}
+```
+
+## Server Configuration
+
+The GstAudit server (`gstaudit-server`) can be configured with command-line arguments.
+
+### Command-Line Options
+
+<ParamField path="--pid" type="integer" required>
+  Process ID of the GStreamer application to instrument.
+</ParamField>
+
+<ParamField path="--port" type="integer" default="9000">
+  Port to run the server on.
+</ParamField>
+
+### Starting the Server
+
+```bash
+cd gstaudit-server
+poetry run python gstaudit_server/app.py --pid <PID> --port 9000
+```
+
+### Example with Custom Port
+
+If you want to run the server on a different port:
+
+```bash
+poetry run python gstaudit_server/app.py --pid 12345 --port 8080
+```
+
+Then update the web application configuration to match:
+
+```env .env.local
+NEXT_PUBLIC_API_HOST=localhost
+NEXT_PUBLIC_API_PORT=8080
+```
+
+## API Endpoints
+
+The GstAudit server exposes two sets of endpoints:
+
+### GstAudit Endpoints
+
+Base path: `/gstaudit`
+
+- `GET /gstaudit/pipelines` - Get all discovered GStreamer pipelines
+- Swagger UI: `http://localhost:9000/gstaudit/ui/`
+
+### GIRest Endpoints
+
+Base path: `/girest`
+
+- GObject Introspection REST API for GStreamer
+- Swagger UI: `http://localhost:9000/girest/ui/`
+
+<Tip>
+  Visit the Swagger UI endpoints to explore the full API documentation interactively.
+</Tip>
+
+## CORS Configuration
+
+The server is configured with CORS middleware to allow requests from any origin:
+
+```python gstaudit_server/app.py
+from starlette.middleware.cors import CORSMiddleware
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+```
+
+<Warning>
+  In production environments, you should restrict `allow_origins` to only the domains that need access to your API.
+</Warning>
+
+## Best Practices
+
+<Steps>
+  <Step title="Use environment variables for defaults">
+    Set default values in `.env.local` for your development environment.
+  </Step>
+
+  <Step title="Allow runtime configuration">
+    Always provide a UI or mechanism for users to change the server location without rebuilding the application.
+  </Step>
+
+  <Step title="Validate configuration">
+    Test your configuration by accessing the Swagger UI endpoints:
+    - `http://[host]:[port]/gstaudit/ui/`
+    - `http://[host]:[port]/girest/ui/`
+  </Step>
+
+  <Step title="Document custom ports">
+    If using non-standard ports, document them clearly for your team.
+  </Step>
+</Steps>

@@ -1,0 +1,527 @@
+---
+title: 'Pipeline Visualization'
+description: 'React Flow-based topology view with ELK.js layout and interactive element rendering'
+---
+
+## Overview
+
+The pipeline visualization component provides an interactive, hierarchical view of GStreamer pipelines using React Flow. It features automatic layout with ELK.js, custom node and edge rendering, and real-time interaction with pipeline elements.
+
+<Info>
+  The visualization supports complex pipeline topologies including bins, ghost pads, and dynamic pad connections.
+</Info>
+
+## Architecture
+
+### Component Hierarchy
+
+```
+PipelineGraph (React Flow Provider)
+├── ReactFlow
+│   ├── Custom Node Types
+│   │   ├── ElementNode - Individual GStreamer elements
+│   │   └── GroupNode - Bins and nested containers
+│   ├── Custom Edge Types
+│   │   └── LinkEdge - Pad-to-pad connections
+│   └── Controls
+│       ├── Zoom controls
+│       ├── MiniMap
+│       └── Background grid
+└── Layout Engine (ELK.js)
+    └── Hierarchical layout algorithm
+```
+
+## React Flow Integration
+
+### Component Setup
+
+```typescript title="components/PipelineGraph.tsx"
+import { 
+  ReactFlow,
+  Node, 
+  Edge,
+  Controls,
+  MiniMap,
+  Background,
+  BackgroundVariant,
+  useNodesState,
+  useEdgesState,
+  ReactFlowProvider,
+} from '@xyflow/react';
+
+const PipelineGraphInner: React.FC<PipelineGraphProps> = ({ 
+  treeManager, 
+  selectedElement, 
+  onElementSelect 
+}) => {
+  const { fitView } = useReactFlow();
+  
+  // Convert ElementTree to React Flow format
+  const { initialNodes, initialEdges } = useMemo(() => {
+    const flatTree = treeManager.getFlatTree();
+    const nodes = flatTree.map(tree => convertToNode(tree));
+    const edges = discoverEdges(flatTree);
+    
+    return { initialNodes: nodes, initialEdges: edges };
+  }, [treeManager]);
+  
+  const [nodes, setNodes, onNodesChange] = useNodesState(initialNodes);
+  const [edges, setEdges, onEdgesChange] = useEdgesState(initialEdges);
+  
+  // Apply ELK layout
+  useEffect(() => {
+    const applyLayout = async () => {
+      if (initialNodes.length === 0) return;
+      const layoutedNodes = await getLayoutedElements(initialNodes, initialEdges, 'LR');
+      setNodes(layoutedNodes);
+      setEdges(initialEdges);
+    };
+    applyLayout();
+  }, [initialNodes, initialEdges]);
+  
+  return (
+    <ReactFlow
+      nodes={nodes}
+      edges={edges}
+      nodeTypes={nodeTypes}
+      edgeTypes={edgeTypes}
+      onNodeClick={handleNodeClick}
+      fitView={false}
+      defaultViewport={{ x: 50, y: 50, zoom: 0.8 }}
+    >
+      <Controls />
+      <MiniMap />
+      <Background variant={BackgroundVariant.Dots} gap={12} size={1} />
+    </ReactFlow>
+  );
+};
+```
+
+<Note>
+  The `ReactFlowProvider` wrapper is required for hooks like `useReactFlow()` to function properly.
+</Note>
+
+### Custom Node Types
+
+```typescript
+const nodeTypes = {
+  element: ElementNode,  // Individual GStreamer elements
+  group: GroupNode,      // Bins and containers
+};
+
+const edgeTypes = {
+  link: LinkEdge,        // Pad connections
+};
+```
+
+## Layout Engine (ELK.js)
+
+### Hierarchical Layout Algorithm
+
+The visualization uses ELK.js for automatic hierarchical layout:
+
+```typescript title="lib/layout.ts"
+import ELK, { ElkNode, ElkExtendedEdge } from 'elkjs/lib/elk.bundled.js';
+
+const elk = new ELK();
+
+export const getLayoutedElements = async (
+  nodes: Node[], 
+  edges: Edge[], 
+  direction = 'LR'
+) => {
+  const isHorizontal = direction === 'LR';
+  const theme = getTheme();
+
+  // Build ELK graph structure
+  const buildElkNode = (node: Node): ElkNode => {
+    const tree = node.data as unknown as ElementTree;
+    const children = childrenMap.get(node.id) || [];
+    const isGroup = children.length > 0;
+
+    const elkNode: ElkNode = {
+      id: node.id,
+      ...(isGroup ? {} : { 
+        width: theme.node.elementWidth, 
+        height: elementHeight 
+      }),
+      ...(isGroup ? {
+        children: children.map(child => buildElkNode(child)),
+        layoutOptions: {
+          'elk.algorithm': 'layered',
+          'elk.direction': direction === 'LR' ? 'RIGHT' : 'DOWN',
+          'elk.spacing.nodeNode': `${theme.layout.nodeSpacing}`,
+          'elk.layered.spacing.nodeNodeBetweenLayers': `${theme.layout.layerSpacing}`,
+          'elk.padding': `[top=${theme.layout.groupPaddingTop},...`,
+          'elk.hierarchyHandling': 'INCLUDE_CHILDREN',
+        }
+      } : {})
+    };
+    return elkNode;
+  };
+
+  // Convert edges to ELK format
+  const elkEdges: ElkExtendedEdge[] = edges.map(edge => ({
+    id: edge.id,
+    sources: [edge.source],
+    targets: [edge.target],
+  }));
+  
+  const elkGraph = buildElkNode(rootNodes[0]);
+  elkGraph.edges = elkEdges;
+  
+  // Run layout algorithm
+  const layoutedGraph = await elk.layout(elkGraph);
+  
+  // Apply positions back to React Flow nodes
+  applyPositions(layoutedGraph);
+  
+  return nodes;
+};
+```
+
+<Tabs>
+  <Tab title="Layout Options">
+    **ELK Configuration:**
+    - **Algorithm**: `layered` - Hierarchical layered layout
+    - **Direction**: `RIGHT` (LR) or `DOWN` (TB)
+    - **Node spacing**: Horizontal/vertical gaps between nodes
+    - **Layer spacing**: Distance between hierarchical layers
+    - **Padding**: Container padding for bins/groups
+    - **Hierarchy handling**: `INCLUDE_CHILDREN` - Layout nested elements
+  </Tab>
+  
+  <Tab title="Dynamic Sizing">
+    **Element height** is calculated based on pad count:
+    
+    ```typescript
+    const nodeHeight = Math.max(
+      theme.node.elementMinHeight, 
+      Math.max(sinkPads.length, srcPads.length) * theme.pad.spacing 
+        + theme.node.headerHeight
+    );
+    ```
+    
+    **Group dimensions** are determined by ELK based on children.
+  </Tab>
+</Tabs>
+
+### Layout Performance
+
+The layout engine logs performance metrics:
+
+```typescript
+const layoutStart = performance.now();
+const layoutedNodes = await getLayoutedElements(initialNodes, initialEdges, 'LR');
+const layoutEnd = performance.now();
+
+console.log(`[PIPELINE_GRAPH] Layout applied in ${(layoutEnd - layoutStart).toFixed(2)}ms`);
+```
+
+## Element Nodes
+
+### Element Rendering
+
+Custom element nodes display GStreamer elements with pads:
+
+```typescript title="components/ElementNode.tsx"
+const ElementNode: React.FC<NodeProps> = ({ data, id }) => {
+  const tree = data as unknown as ElementTree;
+  const theme = getTheme();
+  const [factoryName, setFactoryName] = useState<string>('');
+  
+  // Filter pads by direction (excluding internal pads)
+  const sinkPads = tree.pads.filter(
+    p => p.direction === GstPadDirection.SINK && !p.isInternal
+  );
+  const srcPads = tree.pads.filter(
+    p => p.direction === GstPadDirection.SRC && !p.isInternal
+  );
+
+  // Calculate dynamic height
+  const nodeHeight = Math.max(
+    theme.node.elementMinHeight, 
+    Math.max(sinkPads.length, srcPads.length) * theme.pad.spacing 
+      + theme.node.headerHeight
+  );
+
+  return (
+    <div className="gst-audit-element-node" style={{ height: nodeHeight }}>
+      <div className="gst-audit-element-node__header">
+        <div className="gst-audit-element-node__name">{tree.name}</div>
+        <div className="gst-audit-element-node__factory">{factoryName}</div>
+      </div>
+      
+      {/* Render sink pads on left */}
+      {sinkPads.map((pad, index) => {
+        const padPosition = calculatePadPosition(index, sinkPads.length);
+        return (
+          <div className="gst-audit-pad-container" style={{ top: padPosition }}>
+            <PadHandle padData={pad} />
+            {pad.internal && <PadHandle padData={pad.internal} />}
+          </div>
+        );
+      })}
+      
+      {/* Render source pads on right */}
+      {srcPads.map((pad, index) => {
+        const padPosition = calculatePadPosition(index, srcPads.length);
+        return (
+          <div className="gst-audit-pad-container" style={{ top: padPosition }}>
+            <PadHandle padData={pad} />
+            {pad.internal && <PadHandle padData={pad.internal} />}
+          </div>
+        );
+      })}
+    </div>
+  );
+};
+```
+
+### Pad Positioning
+
+Pads are evenly distributed vertically:
+
+```typescript
+const calculatePadPosition = (index: number, count: number) => {
+  const availableHeight = nodeHeight - theme.node.headerHeight;
+  return theme.node.headerHeight + ((index + 1) * availableHeight / (count + 1));
+};
+```
+
+### Ghost Pads
+
+Ghost pads display both external and internal pads:
+
+```typescript
+{pad.internal && (
+  <PadHandle
+    padData={pad.internal}
+  />
+)}
+```
+
+<Note>
+  Ghost pads are used in bins to expose internal element pads externally. The visualization renders both the ghost pad and its internal peer.
+</Note>
+
+## Group Nodes (Bins)
+
+```typescript title="components/GroupNode.tsx"
+const GroupNode: React.FC<NodeProps> = ({ data }) => {
+  const tree = data as unknown as ElementTree;
+  
+  return (
+    <div className="gst-audit-group-node">
+      <div className="gst-audit-group-node__header">
+        {tree.name}
+      </div>
+      {/* Children rendered by React Flow */}
+    </div>
+  );
+};
+```
+
+<Info>
+  Group nodes act as containers. React Flow automatically renders child nodes inside based on the `parentId` property.
+</Info>
+
+## Edge Discovery
+
+### Pad-to-Pad Connections
+
+Edges are discovered from pad linkage information:
+
+```typescript
+function discoverEdges(elementTrees: ElementTree[]): Edge[] {
+  const edges: Edge[] = [];
+  const processedConnections = new Set<string>();
+  
+  // Build pad map for quick lookup
+  const padMap = new Map<string, { tree: ElementTree; pad: any }>();
+  elementTrees.forEach(tree => {
+    tree.pads.forEach(pad => {
+      padMap.set(pad.id, { tree, pad });
+      
+      // Also map internal pads
+      if (pad.internal) {
+        padMap.set(pad.internal.id, { tree, pad: pad.internal });
+      }
+    });
+  });
+  
+  // Check each pad's linkedTo reference
+  const checkPadConnections = (tree: ElementTree, pad: any) => {
+    if (!pad.linkedTo) return;
+    
+    const peerInfo = padMap.get(pad.linkedTo.ptr);
+    if (!peerInfo) return;
+    
+    const peerPad = peerInfo.pad;
+    
+    // Determine source and target based on direction
+    const isSrc = pad.direction === GstPadDirection.SRC;
+    const sourceElementId = isSrc ? tree.id : peerInfo.tree.id;
+    const targetElementId = isSrc ? peerInfo.tree.id : tree.id;
+    const sourceHandle = isSrc ? pad.representation : peerPad.representation;
+    const targetHandle = isSrc ? peerPad.representation : pad.representation;
+    
+    const connectionId = `${sourceHandle}-${targetHandle}`;
+    
+    // Skip duplicates
+    if (processedConnections.has(connectionId)) return;
+    processedConnections.add(connectionId);
+    
+    edges.push({
+      id: connectionId,
+      source: sourceElementId,
+      target: targetElementId,
+      sourceHandle,
+      targetHandle,
+      type: 'link',
+      animated: false,
+      data: { isInternal: pad.isInternal || peerPad.isInternal }
+    });
+  };
+  
+  // Process all pads
+  for (const tree of elementTrees) {
+    for (const pad of tree.pads) {
+      checkPadConnections(tree, pad);
+      if (pad.internal) {
+        checkPadConnections(tree, pad.internal);
+      }
+    }
+  }
+  
+  return edges;
+}
+```
+
+## Interaction Features
+
+### Element Selection
+
+```typescript
+const handleNodeClick = (_event: React.MouseEvent, node: Node) => {
+  if (onElementSelect) {
+    const element = treeManager.getElementById(node.id);
+    onElementSelect(element);
+  }
+};
+
+const handlePaneClick = () => {
+  if (onElementSelect) {
+    onElementSelect(null);  // Deselect
+  }
+};
+```
+
+### Auto-Focus on Selection
+
+```typescript
+useEffect(() => {
+  if (selectedElement && nodes.length > 0) {
+    const node = nodes.find(n => n.id === selectedElement.id);
+    if (node) {
+      fitView({
+        nodes: [node],
+        duration: 500,
+        padding: 0.5,
+      });
+    }
+  }
+}, [selectedElement, nodes, fitView]);
+```
+
+### Viewport Controls
+
+<CardGroup cols={2}>
+  <Card title="Zoom" icon="magnifying-glass">
+    Min: 0.1x, Max: 2x
+    
+    Mouse wheel or controls
+  </Card>
+  
+  <Card title="Pan" icon="hand">
+    Scroll to pan canvas
+    
+    `panOnScroll={true}`
+  </Card>
+  
+  <Card title="Selection" icon="arrow-pointer">
+    Drag to select multiple
+    
+    `selectionOnDrag={true}`
+  </Card>
+  
+  <Card title="MiniMap" icon="map">
+    Overview of full graph
+    
+    Navigate large pipelines
+  </Card>
+</CardGroup>
+
+## Theme Configuration
+
+```typescript title="lib/theme.ts"
+export const getTheme = () => ({
+  node: {
+    elementWidth: 180,
+    elementMinHeight: 60,
+    groupMinWidth: 200,
+    groupMinHeight: 100,
+    headerHeight: 40,
+  },
+  pad: {
+    height: 16,
+    spacing: 30,  // Vertical spacing between pads
+    ghostContainerHeight: 40,
+  },
+  layout: {
+    nodeSpacing: 50,
+    layerSpacing: 80,
+    groupPaddingTop: 50,
+    groupPaddingLeft: 20,
+    groupPaddingBottom: 20,
+    groupPaddingRight: 20,
+  },
+});
+```
+
+## Performance Optimization
+
+### Memoization
+
+```typescript
+const { initialNodes, initialEdges } = useMemo(() => {
+  const startTime = performance.now();
+  const flatTree = treeManager.getFlatTree();
+  const nodes = flatTree.map(tree => convertToNode(tree));
+  const edges = discoverEdges(flatTree);
+  const totalTime = performance.now() - startTime;
+  
+  console.log(`Generated ${nodes.length} nodes and ${edges.length} edges in ${totalTime.toFixed(2)}ms`);
+  
+  return { initialNodes: nodes, initialEdges: edges };
+}, [treeManager]);
+```
+
+### Component Memoization
+
+```typescript
+export default memo(ElementNode);
+export default memo(GroupNode);
+export default memo(LinkEdge);
+```
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Web Application" icon="browser" href="/features/web-application">
+    Learn about the Next.js app structure
+  </Card>
+  <Card title="TypeScript Bindings" icon="code" href="/features/typescript-bindings">
+    Explore the generated GStreamer API
+  </Card>
+</CardGroup>

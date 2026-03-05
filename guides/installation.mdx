@@ -1,0 +1,327 @@
+---
+title: Installation
+description: Step-by-step guide to installing GstAudit and its dependencies
+---
+
+GstAudit consists of three main components that need to be installed: the web application, the server, and GIRest. This guide covers the installation of all required dependencies.
+
+## Prerequisites
+
+Before installing GstAudit, ensure you have the following prerequisites installed on your system:
+
+- **Node.js 18+** and npm
+- **Python 3.10+**
+- **Poetry** (Python dependency management)
+- **GStreamer 1.0** development libraries
+- **PyGObject** with GIRepository 2.0
+- **Frida** (for runtime introspection)
+
+## Installing Node.js and npm
+
+<Steps>
+  <Step title="Install Node.js">
+    The GstAudit web application requires Node.js 18 or higher.
+
+    <CodeGroup>
+    ```bash Ubuntu/Debian
+    curl -fsSL https://deb.nodesource.com/setup_18.x | sudo -E bash -
+    sudo apt-get install -y nodejs
+    ```
+
+    ```bash macOS
+    brew install node@18
+    ```
+
+    ```bash Fedora
+    sudo dnf install nodejs
+    ```
+    </CodeGroup>
+  </Step>
+
+  <Step title="Verify installation">
+    Confirm that Node.js and npm are installed correctly:
+
+    ```bash
+    node --version
+    npm --version
+    ```
+
+    You should see version 18.x or higher for Node.js.
+  </Step>
+</Steps>
+
+## Installing Python and Poetry
+
+<Steps>
+  <Step title="Install Python 3.10+">
+    GIRest and gstaudit-server require Python 3.10 or higher.
+
+    <CodeGroup>
+    ```bash Ubuntu/Debian
+    sudo apt-get update
+    sudo apt-get install -y python3 python3-pip python3-dev
+    ```
+
+    ```bash macOS
+    brew install python@3.10
+    ```
+
+    ```bash Fedora
+    sudo dnf install python3 python3-pip python3-devel
+    ```
+    </CodeGroup>
+  </Step>
+
+  <Step title="Install Poetry">
+    Poetry is used to manage Python dependencies for both GIRest and gstaudit-server.
+
+    ```bash
+    curl -sSL https://install.python-poetry.org | python3 -
+    ```
+
+    Add Poetry to your PATH (add to your shell profile):
+
+    ```bash
+    export PATH="$HOME/.local/bin:$PATH"
+    ```
+  </Step>
+
+  <Step title="Verify Poetry installation">
+    ```bash
+    poetry --version
+    ```
+  </Step>
+</Steps>
+
+## Installing System Dependencies
+
+<Steps>
+  <Step title="Install GStreamer development libraries">
+    <CodeGroup>
+    ```bash Ubuntu/Debian
+    sudo apt-get install -y \
+      libgstreamer1.0-dev \
+      gstreamer1.0-tools \
+      gstreamer1.0-plugins-base \
+      gstreamer1.0-plugins-good
+    ```
+
+    ```bash macOS
+    brew install gstreamer gst-plugins-base gst-plugins-good
+    ```
+
+    ```bash Fedora
+    sudo dnf install \
+      gstreamer1-devel \
+      gstreamer1-plugins-base-devel \
+      gstreamer1-plugins-good
+    ```
+    </CodeGroup>
+  </Step>
+
+  <Step title="Install PyGObject and GObject Introspection">
+    <CodeGroup>
+    ```bash Ubuntu/Debian
+    sudo apt-get install -y \
+      python3-gi \
+      python3-gi-cairo \
+      gir1.2-gstreamer-1.0 \
+      libgirepository1.0-dev
+    ```
+
+    ```bash macOS
+    brew install pygobject3 gobject-introspection
+    ```
+
+    ```bash Fedora
+    sudo dnf install \
+      python3-gobject \
+      gobject-introspection-devel
+    ```
+    </CodeGroup>
+  </Step>
+</Steps>
+
+## Installing GIRest
+
+GIRest provides REST bindings for GObject Introspection and powers the backend for GstAudit.
+
+<Steps>
+  <Step title="Navigate to the GIRest directory">
+    ```bash
+    cd girest
+    ```
+  </Step>
+
+  <Step title="Install dependencies with Poetry">
+    ```bash
+    poetry install
+    ```
+
+    This will install the following dependencies:
+    - `frida` - Runtime introspection toolkit
+    - `connexion[flask,swagger-ui,uvicorn]` - OpenAPI framework
+    - `pygobject<3.50.0` - Python GObject bindings
+    - `apispec` - OpenAPI specification generator
+    - `uritemplate` - URI template parsing
+  </Step>
+
+  <Step title="Verify installation">
+    Check that GIRest scripts are available:
+
+    ```bash
+    ls -la girest-frida.py girest-client-generator.py
+    ```
+  </Step>
+</Steps>
+
+<Note>
+  GIRest uses Frida to attach to running processes. Depending on your system, you may need additional permissions or configuration for Frida to work properly.
+</Note>
+
+## Installing GstAudit Server
+
+The GstAudit server exposes the REST API for running pipelines.
+
+<Steps>
+  <Step title="Navigate to the gstaudit-server directory">
+    ```bash
+    cd gstaudit-server
+    ```
+  </Step>
+
+  <Step title="Install dependencies with Poetry">
+    ```bash
+    poetry install
+    ```
+
+    This installs:
+    - `connexion[flask,swagger-ui,uvicorn]` - Web framework
+    - `girest` - As a local dependency from `../girest`
+  </Step>
+
+  <Step title="Verify the server script">
+    ```bash
+    ls -la gstaudit_server/app.py
+    ```
+  </Step>
+</Steps>
+
+## Installing GstAudit Web Application
+
+The web application provides the user interface for visualizing and interacting with GStreamer pipelines.
+
+<Steps>
+  <Step title="Navigate to the gstaudit directory">
+    ```bash
+    cd gstaudit
+    ```
+  </Step>
+
+  <Step title="Install npm dependencies">
+    ```bash
+    npm install
+    ```
+
+    This installs all required dependencies from `package.json`, including:
+    - `next` 15.5.6 - React framework
+    - `react` 19.1.0 and `react-dom` 19.1.0
+    - `@xyflow/react` - Interactive node-based diagrams
+    - `@mui/material` - Material-UI components
+    - `elkjs` - Automatic graph layout
+  </Step>
+
+  <Step title="Verify installation">
+    ```bash
+    npm run dev
+    ```
+
+    You should see output indicating the Next.js development server has started. Press Ctrl+C to stop it.
+  </Step>
+</Steps>
+
+## Verifying the Complete Installation
+
+After installing all components, verify that everything is set up correctly:
+
+<Steps>
+  <Step title="Check GStreamer">
+    ```bash
+    gst-launch-1.0 --version
+    ```
+  </Step>
+
+  <Step title="Check Python and Poetry">
+    ```bash
+    python3 --version
+    poetry --version
+    ```
+  </Step>
+
+  <Step title="Check Node.js">
+    ```bash
+    node --version
+    npm --version
+    ```
+  </Step>
+
+  <Step title="Test GIRest">
+    Start a simple test to ensure GIRest can introspect GStreamer:
+
+    ```bash
+    cd girest
+    python3 girest-dump-schema.py Gst 1.0 -o /tmp/gst-schema.json
+    cat /tmp/gst-schema.json | head -20
+    ```
+
+    You should see JSON output with OpenAPI schema information.
+  </Step>
+</Steps>
+
+<Tip>
+  Now that all components are installed, proceed to the [Configuration](/guides/configuration) guide to set up your environment variables and API settings.
+</Tip>
+
+## Troubleshooting
+
+<Accordion title="PyGObject import errors">
+  If you encounter import errors with PyGObject, ensure that the GObject Introspection libraries are properly installed:
+
+  ```bash
+  python3 -c "import gi; gi.require_version('GIRepository', '2.0'); from gi.repository import GIRepository; print('Success!')"
+  ```
+
+  If this fails, reinstall the GObject Introspection development packages for your system.
+</Accordion>
+
+<Accordion title="Frida connection issues">
+  On some systems, Frida may require additional permissions. If you encounter "Failed to attach" errors:
+
+  - **Linux**: You may need to disable ptrace restrictions temporarily:
+    ```bash
+    echo 0 | sudo tee /proc/sys/kernel/yama/ptrace_scope
+    ```
+
+  - **macOS**: Ensure System Integrity Protection (SIP) allows debugging.
+</Accordion>
+
+<Accordion title="Poetry installation fails">
+  If Poetry fails to install dependencies, try updating pip first:
+
+  ```bash
+  python3 -m pip install --upgrade pip setuptools wheel
+  poetry install
+  ```
+</Accordion>
+
+<Accordion title="npm installation fails">
+  If npm fails with permission errors, avoid using `sudo`. Instead, configure npm to use a local directory:
+
+  ```bash
+  mkdir ~/.npm-global
+  npm config set prefix '~/.npm-global'
+  export PATH=~/.npm-global/bin:$PATH
+  ```
+
+  Add the export line to your `~/.bashrc` or `~/.zshrc` to make it permanent.
+</Accordion>

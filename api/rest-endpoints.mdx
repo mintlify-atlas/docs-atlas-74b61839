@@ -1,0 +1,368 @@
+---
+title: REST API Endpoints
+description: Complete reference for GstAudit REST API endpoints
+---
+
+## Overview
+
+GstAudit exposes two complementary REST APIs:
+
+1. **GIRest API** (`/girest/*`) - Generic GObject Introspection REST interface
+2. **GstAudit API** (`/gstaudit/*`) - GStreamer pipeline auditing endpoints
+
+Both APIs are served on port 9000 by default and provide Swagger UI documentation.
+
+## Base Configuration
+
+<ParamField path="host" type="string" default="localhost">
+  Server hostname
+</ParamField>
+
+<ParamField path="port" type="number" default="9000">
+  Server port number
+</ParamField>
+
+<ParamField path="basePath" type="string" default="/girest" >
+  Base path for GIRest API endpoints
+</ParamField>
+
+## Authentication
+
+Currently, the GstAudit REST API does not require authentication. All endpoints are publicly accessible.
+
+<Note>
+  Future versions may include authentication mechanisms for production deployments.
+</Note>
+
+## Swagger UI
+
+Interactive API documentation is available at:
+
+- **GIRest API**: `http://localhost:9000/girest/ui`
+- **GstAudit API**: `http://localhost:9000/gstaudit/ui`
+
+The Swagger interface allows you to explore endpoints, view schemas, and make test requests directly from your browser.
+
+## GstAudit Endpoints
+
+### Get Pipelines
+
+Retrieves all discovered GStreamer pipelines from the target process.
+
+```http
+GET /gstaudit/GstAudit/pipelines
+```
+
+#### Response
+
+<ResponseField name="pipelines" type="array">
+  Array of pipeline objects discovered in the running process
+  
+  <Expandable title="Pipeline Object">
+    <ResponseField name="ptr" type="string">
+      Pointer address of the pipeline (e.g., `"0x12345678"`)
+    </ResponseField>
+    
+    <ResponseField name="name" type="string">
+      Name of the pipeline
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+#### Example Request
+
+<CodeGroup>
+```bash cURL
+curl http://localhost:9000/gstaudit/GstAudit/pipelines
+```
+
+```javascript JavaScript
+const response = await fetch("http://localhost:9000/gstaudit/GstAudit/pipelines");
+const pipelines = await response.json();
+console.log(pipelines);
+```
+
+```typescript TypeScript
+interface Pipeline {
+  ptr: string;
+  name: string;
+}
+
+const getPipelines = async (): Promise<Pipeline[]> => {
+  const response = await fetch("http://localhost:9000/gstaudit/GstAudit/pipelines");
+  return await response.json();
+};
+
+const pipelines = await getPipelines();
+```
+</CodeGroup>
+
+#### Example Response
+
+```json
+[
+  {
+    "ptr": "0x7f8c4c0012a0",
+    "name": "pipeline0"
+  },
+  {
+    "ptr": "0x7f8c4c001540",
+    "name": "test-pipeline"
+  }
+]
+```
+
+## GIRest Endpoints
+
+The GIRest API provides dynamic endpoints based on GObject Introspection data. Endpoints follow the pattern:
+
+```
+/girest/{Namespace}/{Class}/{pointer}/{method}
+```
+
+### Pipeline State Control
+
+Control the state of a GStreamer pipeline element.
+
+```http
+GET /girest/Gst/Element/{ptr}/set_state
+```
+
+<ParamField path="ptr" type="string" required>
+  Pointer address of the GstElement (obtained from pipeline discovery)
+</ParamField>
+
+<ParamField query="state" type="integer" required>
+  Target GStreamer state:
+  - `1` - NULL
+  - `2` - READY
+  - `3` - PAUSED
+  - `4` - PLAYING
+</ParamField>
+
+#### Example Request
+
+<CodeGroup>
+```bash cURL
+# Pause a pipeline
+curl "http://localhost:9000/girest/Gst/Element/0x7f8c4c0012a0/set_state?state=3"
+
+# Play a pipeline
+curl "http://localhost:9000/girest/Gst/Element/0x7f8c4c0012a0/set_state?state=4"
+```
+
+```javascript JavaScript
+const pause = async (pipelinePtr) => {
+  const response = await fetch(
+    `http://localhost:9000/girest/Gst/Element/${pipelinePtr}/set_state?state=3`
+  );
+  return await response.json();
+};
+
+const play = async (pipelinePtr) => {
+  const response = await fetch(
+    `http://localhost:9000/girest/Gst/Element/${pipelinePtr}/set_state?state=4`
+  );
+  return await response.json();
+};
+```
+
+```typescript TypeScript
+enum GstState {
+  NULL = 1,
+  READY = 2,
+  PAUSED = 3,
+  PLAYING = 4
+}
+
+const setState = async (ptr: string, state: GstState): Promise<void> => {
+  const url = `http://localhost:9000/girest/Gst/Element/${ptr}/set_state?state=${state}`;
+  const response = await fetch(url);
+  if (!response.ok) {
+    throw new Error(`Failed to set state: ${response.status}`);
+  }
+};
+
+// Usage
+await setState("0x7f8c4c0012a0", GstState.PAUSED);
+```
+</CodeGroup>
+
+#### Example Response
+
+```json
+{
+  "return": 1
+}
+```
+
+<ResponseField name="return" type="integer">
+  State change return value:
+  - `0` - FAILURE
+  - `1` - SUCCESS
+  - `2` - ASYNC
+  - `3` - NO_PREROLL
+</ResponseField>
+
+### Complete Pipeline Control Example
+
+Here's a complete example that discovers pipelines and controls their state:
+
+<CodeGroup>
+```javascript JavaScript
+const getPipelines = async () => {
+  const response = await fetch("http://localhost:9000/gstaudit/GstAudit/pipelines");
+  const json = await response.json();
+  return json;
+};
+
+const pause = async (pipelineObj) => {
+  const response = await fetch(
+    `http://localhost:9000/girest/Gst/Element/${pipelineObj.ptr}/set_state?state=3`
+  );
+  return await response.json();
+};
+
+async function main() {
+  const pipelines = await getPipelines();
+  for (const p of pipelines) {
+    console.log(`Pausing ${p.name} at ${p.ptr}`);
+    await pause(p);
+  }
+}
+
+main();
+```
+
+```typescript TypeScript
+interface Pipeline {
+  ptr: string;
+  name: string;
+}
+
+enum GstState {
+  NULL = 1,
+  READY = 2,
+  PAUSED = 3,
+  PLAYING = 4
+}
+
+const getPipelines = async (): Promise<Pipeline[]> => {
+  const response = await fetch("http://localhost:9000/gstaudit/GstAudit/pipelines");
+  return await response.json();
+};
+
+const setState = async (ptr: string, state: GstState): Promise<void> => {
+  const url = `http://localhost:9000/girest/Gst/Element/${ptr}/set_state?state=${state}`;
+  const response = await fetch(url);
+  if (!response.ok) {
+    throw new Error(`Failed to set state: ${response.status}`);
+  }
+};
+
+async function controlPipelines() {
+  const pipelines = await getPipelines();
+  
+  for (const pipeline of pipelines) {
+    console.log(`Controlling ${pipeline.name} at ${pipeline.ptr}`);
+    
+    // Pause the pipeline
+    await setState(pipeline.ptr, GstState.PAUSED);
+    console.log(`Paused ${pipeline.name}`);
+    
+    // Wait 2 seconds
+    await new Promise(resolve => setTimeout(resolve, 2000));
+    
+    // Resume playback
+    await setState(pipeline.ptr, GstState.PLAYING);
+    console.log(`Playing ${pipeline.name}`);
+  }
+}
+
+controlPipelines();
+```
+</CodeGroup>
+
+## Request/Response Format
+
+All API endpoints use JSON for request and response bodies.
+
+### Content Type
+
+```
+Content-Type: application/json
+```
+
+### Error Responses
+
+Error responses follow standard HTTP status codes:
+
+<ResponseField name="status" type="number">
+  HTTP status code (400, 404, 500, etc.)
+</ResponseField>
+
+<ResponseField name="detail" type="string">
+  Human-readable error message
+</ResponseField>
+
+#### Example Error Response
+
+```json
+{
+  "status": 404,
+  "detail": "Element not found",
+  "title": "Not Found"
+}
+```
+
+## Dynamic Endpoint Discovery
+
+The GIRest API generates endpoints dynamically based on the GObject Introspection data for the GStreamer namespace. This means:
+
+- All GStreamer classes, methods, and functions are available as REST endpoints
+- The API schema matches the introspection information exactly
+- New GStreamer versions automatically expose new functionality
+
+To explore available endpoints, use the Swagger UI at `http://localhost:9000/girest/ui`.
+
+## CORS Configuration
+
+The server is configured with permissive CORS settings for development:
+
+```python
+allow_origins=["*"]
+allow_credentials=True
+allow_methods=["*"]
+allow_headers=["*"]
+```
+
+<Note>
+  In production environments, restrict CORS to specific origins.
+</Note>
+
+## Runtime Configuration
+
+The TypeScript client bindings support runtime API configuration:
+
+```typescript
+import { setApiConfig, getApiConfig } from './gst';
+
+// Update server location
+setApiConfig({ 
+  host: '192.168.1.100', 
+  port: 8080, 
+  basePath: '/api' 
+});
+
+// Get current configuration
+const config = getApiConfig();
+console.log(config.baseUrl); // 'http://192.168.1.100:8080/api'
+```
+
+When configuration changes, EventSource connections are automatically reinitialized to the new URL.
+
+## See Also
+
+- [Callback System](/api/callbacks) - Server-Sent Events for asynchronous notifications
+- [TypeScript Bindings](/features/typescript-bindings) - Type-safe client bindings
+- [Swagger UI Documentation](http://localhost:9000/girest/ui) - Interactive API explorer

@@ -1,0 +1,422 @@
+---
+title: 'GstAudit Server'
+description: 'Python FastAPI server extending GIRest with pipeline discovery and Swagger integration'
+---
+
+## Overview
+
+The GstAudit server is a Python application that extends [GIRest](/girest/overview) to provide a REST API for auditing running GStreamer pipelines. Built on FastAPI and Connexion, it uses Frida to attach to a target process and exposes both GStreamer introspection APIs and custom pipeline discovery endpoints.
+
+<Info>
+  The server runs on **port 9000** by default and exposes two separate Swagger UIs:
+  - **GIRest bindings**: http://localhost:9000/girest/ui/
+  - **GstAudit endpoints**: http://localhost:9000/gstaudit/ui/
+</Info>
+
+## Architecture
+
+### Technology Stack
+
+<CardGroup cols={2}>
+  <Card title="GIRest" icon="plug">
+    Core REST API framework for GObject introspection
+  </Card>
+  <Card title="Connexion" icon="link">
+    OpenAPI-first framework for API specification
+  </Card>
+  <Card title="FastAPI/Uvicorn" icon="bolt">
+    Async web framework with automatic OpenAPI generation
+  </Card>
+  <Card title="Frida" icon="syringe">
+    Dynamic instrumentation toolkit for process attachment
+  </Card>
+</CardGroup>
+
+## Core Components
+
+### 1. Server Application
+
+The main application extends GIRest's `GIApp` class:
+
+```python title="gstaudit_server/app.py"
+from girest.app import GIApp
+from girest.resolvers import FridaResolver
+from connexion import AsyncApp
+from starlette.middleware.cors import CORSMiddleware
+
+# Create Frida resolver for GStreamer 1.0
+script_path = os.path.join(os.path.dirname(__file__), 'script.js')
+resolver = FridaResolver(
+    "Gst", "1.0", 
+    args.pid, 
+    scripts=[script_path],
+    on_message=_on_message,
+    on_log=_on_log
+)
+
+# Create GIRest app with default base path
+app = GIApp(
+    __name__, 
+    "Gst", "1.0", 
+    resolver, 
+    default_base_path="/girest"
+)
+```
+
+<Note>
+  The `FridaResolver` attaches to the target process using Frida and executes JavaScript code to introspect GStreamer objects.
+</Note>
+
+### 2. Custom GstAudit API
+
+The server adds a custom API for pipeline discovery:
+
+```python
+from apispec import APISpec
+
+# Create GstAudit-specific API spec
+gstaudit_spec = APISpec(
+    title="GstAudit REST API",
+    version="0.1",
+    openapi_version="3.0.2",
+)
+
+# Define pipeline discovery endpoint
+operation = {
+    "summary": "",
+    "description": "",
+    "operationId": "get_pipelines",
+    "tags": ["GstAudit"],
+    "parameters": [],
+    "responses": {
+        "200": {
+            "description": "Get the GstPipelines available in the process",
+            "content": {
+                "application/json": {
+                    "schema": {
+                        "type": "array",
+                        "items": {
+                            "type": "object"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+gstaudit_spec.path(path="/GstAudit/pipelines", operations={"get": operation})
+app.add_api(gstaudit_spec.to_dict(), resolver=GstAuditResolver(), base_path="/gstaudit")
+```
+
+### 3. Custom Resolver
+
+The `GstAuditResolver` handles custom endpoint routing:
+
+```python
+from connexion.resolver import Resolver
+
+class GstAuditResolver(Resolver):
+    def resolve_function_from_operation_id(self, operation_id):
+        async def get_pipelines(*args, **kwargs):
+            """Endpoint for retrieving discovered GStreamer pipelines."""
+            pipelines = _get_pipelines()
+            # Filter to ASCII names for compatibility
+            return [p for p in pipelines if p["name"].isascii()]
+
+        return get_pipelines
+```
+
+### 4. Thread-Safe Pipeline Tracking
+
+Pipeline discovery is thread-safe to handle Frida callbacks:
+
+```python
+import threading
+
+# Global pipeline storage
+pipelines = []  # List of discovered pipelines
+pipelines_lock = threading.Lock()
+
+def _add_pipeline(pipeline_data: dict):
+    """
+    Add a pipeline to the list of discovered pipelines.
+    Thread-safe - can be called from Frida's message handler.
+    """
+    with pipelines_lock:
+        ptr = pipeline_data.get("ptr")
+        if ptr and not any(p.get("ptr") == ptr for p in pipelines):
+            pipelines.append(pipeline_data)
+
+def _get_pipelines() -> list:
+    """Get the current list of discovered pipelines."""
+    with pipelines_lock:
+        return list(pipelines)  # Return copy to avoid external modifications
+```
+
+### 5. Frida Message Handler
+
+Handles messages from the injected JavaScript:
+
+```python
+def _on_message(message, data):
+    """Handle messages from the Frida script"""
+    if message["type"] != "send":
+        return
+    
+    payload = message.get("payload", {})
+    kind = payload.get("kind")
+    
+    # Handle pipeline discovery messages
+    if kind == "pipeline":
+        _add_pipeline(payload["data"])
+    else:
+        logger.debug(f"Message from Frida: {message}")
+```
+
+<Tabs>
+  <Tab title="JavaScript Script">
+    The `script.js` file (injected via Frida) discovers pipelines:
+    
+    ```javascript title="gstaudit_server/script.js"
+    // Example: Discover all GstPipeline instances
+    const pipelines = findAllPipelines();
+    pipelines.forEach(pipeline => {
+      send({
+        kind: "pipeline",
+        data: {
+          ptr: pipeline.toString(),
+          name: getPipelineName(pipeline)
+        }
+      });
+    });
+    ```
+  </Tab>
+  <Tab title="Python Handler">
+    The Python handler receives and processes messages:
+    
+    ```python
+    def _on_message(message, data):
+        if message["type"] == "send":
+            payload = message["payload"]
+            if payload["kind"] == "pipeline":
+                _add_pipeline(payload["data"])
+    ```
+  </Tab>
+</Tabs>
+
+### 6. CORS Middleware
+
+Enables cross-origin requests from the web application:
+
+```python
+from starlette.middleware.cors import CORSMiddleware
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+```
+
+## Running the Server
+
+<Accordion title="Command-Line Arguments">
+  ```bash
+  python gstaudit_server/app.py --help
+  ```
+  
+  **Arguments:**
+  - `--pid` (required): Process ID to instrument
+  - `--port` (optional): Server port (default: 9000)
+  
+  **Example:**
+  ```bash
+  poetry run python gstaudit_server/app.py --pid 12345 --port 9000
+  ```
+</Accordion>
+
+### Step-by-Step
+
+<Steps>
+  <Step title="Start GStreamer Application">
+    ```bash
+    gst-launch-1.0 videotestsrc ! autovideosink
+    ```
+  </Step>
+  
+  <Step title="Get Process ID">
+    ```bash
+    ps aux | grep gst-launch
+    # Or use: pidof gst-launch-1.0
+    ```
+  </Step>
+  
+  <Step title="Start GstAudit Server">
+    ```bash
+    cd gstaudit-server
+    poetry run python gstaudit_server/app.py --pid <PID>
+    ```
+  </Step>
+  
+  <Step title="Verify Server">
+    Open http://localhost:9000/gstaudit/ui/ in your browser
+  </Step>
+</Steps>
+
+## API Endpoints
+
+### GstAudit Endpoints
+
+<Accordion title="GET /gstaudit/GstAudit/pipelines">
+  Retrieve all discovered GStreamer pipelines in the target process.
+  
+  **Response:**
+  ```json
+  [
+    {
+      "name": "pipeline0",
+      "ptr": "0x7f8e4c001a40"
+    },
+    {
+      "name": "my-custom-pipeline",
+      "ptr": "0x7f8e4c002b50"
+    }
+  ]
+  ```
+</Accordion>
+
+### GIRest Endpoints
+
+The server inherits all GIRest endpoints for GStreamer 1.0:
+
+<CardGroup cols={2}>
+  <Card title="Object Methods" icon="function">
+    `/girest/Gst/{Class}/{ptr}/{method}`
+    
+    Call methods on GStreamer objects
+  </Card>
+  
+  <Card title="Constructors" icon="hammer">
+    `/girest/Gst/{Class}/{constructor}`
+    
+    Create new GStreamer objects
+  </Card>
+  
+  <Card title="Properties" icon="sliders">
+    `/girest/Gst/{Class}/{ptr}/get_{property}`
+    
+    Get/set object properties
+  </Card>
+  
+  <Card title="Callbacks" icon="bell">
+    `/girest/GIRest/callbacks`
+    
+    Server-Sent Events for callbacks
+  </Card>
+</CardGroup>
+
+<Note>
+  All GIRest endpoints are automatically generated from GStreamer introspection data. See the [TypeScript Bindings](/features/typescript-bindings) page for type-safe client usage.
+</Note>
+
+## Logging
+
+The server uses Uvicorn's logging configuration:
+
+```python
+from uvicorn.config import LOGGING_CONFIG
+from uvicorn.logging import DefaultFormatter
+
+logger = logging.getLogger("gstaudit")
+handler = logging.StreamHandler()
+handler.setFormatter(DefaultFormatter(
+    fmt=LOGGING_CONFIG["formatters"]["default"]["fmt"]
+))
+logger.addHandler(handler)
+logger.setLevel(logging.DEBUG)
+```
+
+### JavaScript Console Forwarding
+
+```python
+def _on_log(level, message):
+    """Handle console output from injected JavaScript"""
+    levels = {
+        "debug": logging.DEBUG,
+        "info": logging.INFO,
+        "warning": logging.WARNING,
+        "error": logging.ERROR,
+    }
+    logger.log(levels[level], message)
+```
+
+## Swagger UI
+
+The server provides interactive API documentation:
+
+<Tabs>
+  <Tab title="GIRest API">
+    **URL:** http://localhost:9000/girest/ui/
+    
+    Explore all auto-generated GStreamer endpoints:
+    - Element constructors
+    - Object methods
+    - Property getters/setters
+    - Enum operations
+  </Tab>
+  
+  <Tab title="GstAudit API">
+    **URL:** http://localhost:9000/gstaudit/ui/
+    
+    Test custom GstAudit endpoints:
+    - Pipeline discovery
+    - Application-specific operations
+  </Tab>
+</Tabs>
+
+## Extending the Server
+
+### Adding Custom Endpoints
+
+```python
+# Define new operation
+custom_operation = {
+    "operationId": "get_element_stats",
+    "tags": ["GstAudit"],
+    "responses": {
+        "200": {
+            "description": "Element statistics",
+            "content": {"application/json": {"schema": {...}}}
+        }
+    }
+}
+
+# Add to spec
+gstaudit_spec.path("/GstAudit/stats", operations={"get": custom_operation})
+
+# Implement handler in resolver
+class GstAuditResolver(Resolver):
+    def resolve_function_from_operation_id(self, operation_id):
+        if operation_id == "get_element_stats":
+            async def get_stats(*args, **kwargs):
+                # Custom implementation
+                return {"total_elements": 42}
+            return get_stats
+```
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="GIRest Core" icon="book" href="/girest/overview">
+    Learn about the underlying GIRest framework
+  </Card>
+  <Card title="TypeScript Bindings" icon="code" href="/features/typescript-bindings">
+    Use type-safe client bindings
+  </Card>
+  <Card title="Web Application" icon="browser" href="/features/web-application">
+    Connect the frontend to the server
+  </Card>
+</CardGroup>

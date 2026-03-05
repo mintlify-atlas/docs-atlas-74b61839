@@ -1,0 +1,572 @@
+---
+title: GIRest Architecture
+description: Core components and design of the GIRest framework
+---
+
+# GIRest Architecture
+
+GIRest combines GObject introspection, Frida dynamic instrumentation, and OpenAPI to create a REST API for native applications. This page explains the core components and how they work together.
+
+## System Architecture
+
+```mermaid
+flowchart TB
+    Client[REST Client / TypeScript] --> Connexion[Connexion API Server]
+    Connexion --> Resolver[FridaResolver]
+    Resolver --> Frida[Frida Script]
+    Frida --> Target[Target Process]
+    
+    GIRepo[GIRepository] --> Generator[Schema Generator]
+    Generator --> OpenAPI[OpenAPI Schema]
+    OpenAPI --> Connexion
+    
+    Frida -.SSE.-> SSE[SSE Endpoint]
+    SSE --> Client
+```
+
+## Core Components
+
+### 1. Schema Generator (`main.py`)
+
+The schema generator is the heart of GIRest. It reads GObject introspection metadata and generates a complete OpenAPI 3.0.2 schema.
+
+<Accordion title="Key Responsibilities">
+- Traverse GIRepository to discover all types in a namespace
+- Generate OpenAPI schemas for objects, structs, enums, and callbacks
+- Create path operations for methods, constructors, and destructors
+- Handle inheritance hierarchies using `allOf`
+- Generate generic constructors/destructors for structs
+- Export schemas via apispec
+</Accordion>
+
+#### Code Example: Type Discovery
+
+```python main.py (excerpt)
+class GIRest():
+    def generate(self):
+        # Generate the types for all namespaces (primary + dependencies)
+        for namespace, version in self.namespaces:
+            for i in range(0, self.repo.get_n_infos(namespace)):
+                info = self.repo.get_info(namespace, i)
+                info_type = info.get_type()
+                
+                if info_type == GIRepository.InfoType.OBJECT:
+                    self._generate_object(info)
+                elif info_type == GIRepository.InfoType.STRUCT:
+                    self._generate_struct(info)
+                elif info_type == GIRepository.InfoType.ENUM:
+                    self._generate_enum(info)
+                elif info_type == GIRepository.InfoType.FLAGS:
+                    self._generate_enum(info)
+                elif info_type == GIRepository.InfoType.FUNCTION:
+                    self._generate_function(info)
+        
+        return self.spec
+```
+
+#### Type-to-Schema Mapping
+
+GIRest converts GIRepository types to OpenAPI schemas:
+
+<CodeGroup>
+```python Primitive Types
+type_map = {
+    "gboolean": {"type": "boolean"},
+    "gint8": {"type": "integer"},
+    "gint32": {"type": "integer", "format": "int32"},
+    "gint64": {"type": "integer", "format": "int64"},
+    "utf8": {"type": "string"},
+    "gdouble": {"type": "number", "format": "double"},
+    "gpointer": {"$ref": "#/components/schemas/Pointer"},
+}
+```
+
+```python Object Types
+# Objects use allOf for inheritance
+{
+    "allOf": [
+        {"$ref": "#/components/schemas/GObjectObject"},
+        {"type": "object"}
+    ],
+    "x-gi-type": "object",
+    "x-gi-namespace": "Gst",
+    "x-gi-name": "Element"
+}
+```
+
+```python Enum Types
+# Enums use string values
+{
+    "type": "string",
+    "enum": ["void-pending", "null", "ready", "paused", "playing"],
+    "x-gi-type": "enum",
+    "x-gi-namespace": "Gst",
+    "x-gi-name": "State"
+}
+```
+</CodeGroup>
+
+### 2. Frida Resolver (`resolvers.py`)
+
+The resolver implements Connexion's `Resolver` interface and translates REST API calls into Frida invocations.
+
+<Steps>
+  <Step title="Parse Operation ID">
+    Extract namespace, class, method, and operation from the endpoint:
+    ```python
+    # Operation ID: "Gst-Element-set_state"
+    namespace = "Gst"
+    class_name = "Element"
+    method_name = "set_state"
+    ```
+  </Step>
+  
+  <Step title="Find GIRepository Info">
+    Locate the function metadata in GIRepository:
+    ```python
+    method_info = self._find_function_info(namespace, class_name, method_name)
+    ```
+  </Step>
+  
+  <Step title="Generate JSON Signature">
+    Convert the function signature to JSON for Frida:
+    ```python
+    method_json = self._method_to_json(method_info)
+    # Returns: {"arguments": [...], "is_method": true, "returns": {...}}
+    ```
+  </Step>
+  
+  <Step title="Create Handler">
+    Return an async function that calls Frida:
+    ```python
+    async def handler(**kwargs):
+        result = await asyncio.to_thread(
+            self.scripts[0].exports_sync.call,
+            symbol, method_json, *args
+        )
+        return self._parse_response(result, operation)
+    ```
+  </Step>
+</Steps>
+
+#### Special Cases
+
+The resolver handles several special cases:
+
+<AccordionGroup>
+  <Accordion title="Generic Constructors">
+    For structs without constructors:
+    ```python
+    if method_name == 'new':
+        return self._create_generic_new_handler(type_info)
+    
+    async def generic_new_handler(**kwargs):
+        size = GIRepository.struct_info_get_size(type_info)
+        result = await asyncio.to_thread(
+            self.scripts[0].exports_sync.alloc, size
+        )
+        return {"return": {"ptr": result}}
+    ```
+  </Accordion>
+  
+  <Accordion title="Field Access">
+    For struct field get/put operations:
+    ```python
+    if operator == "get":
+        field_offset = GIRepository.field_info_get_offset(field_info)
+        field_type_json = self._type_to_json(field_type_info)
+        return self._create_field_get_handler(
+            field_offset, field_type_json, field_type_info
+        )
+    ```
+  </Accordion>
+  
+  <Accordion title="SSE Callbacks">
+    The callback endpoint streams events:
+    ```python
+    async def sse_callbacks_endpoint(self):
+        async for event_data in self.sse_event_generator():
+            message = f'data: {json.dumps(event_data)}\n\n'
+            yield message
+    ```
+  </Accordion>
+</AccordionGroup>
+
+### 3. Frida Script (`girest.js`)
+
+The Frida script runs inside the target process and provides the actual function invocation capabilities.
+
+#### Core Functions
+
+<CodeGroup>
+```javascript Call Function
+function call(symbol, type, ...args) {
+  // Find or create NativeFunction
+  var nf = new NativeFunction(symbol_ptr, return_sig, arg_sigs);
+  
+  // Transform arguments (strings, callbacks, etc.)
+  var tx_args = transform_arguments(type["arguments"], args);
+  
+  // Call the native function
+  var result = nf(...tx_args);
+  
+  // Return result + output arguments
+  return collect_outputs(type, result, tx_args);
+}
+```
+
+```javascript Allocate Memory
+const allocatedPointers = new Map();
+
+function alloc(size) {
+  const ptr = Memory.alloc(size);
+  // Prevent garbage collection
+  allocatedPointers.set(ptr.toString(), ptr);
+  return ptr.toString();
+}
+
+function free(ptr) {
+  allocatedPointers.delete(ptr.toString());
+}
+```
+
+```javascript Field Access
+function get_field(struct_ptr, offset, field_type) {
+  const base = ptr(struct_ptr);
+  const field_ptr = base.add(offset);
+  return base_type_read(field_type, field_ptr);
+}
+
+function set_field(struct_ptr, offset, field_type, value) {
+  const base = ptr(struct_ptr);
+  const field_ptr = base.add(offset);
+  base_type_write(field_type, field_ptr, value);
+}
+```
+</CodeGroup>
+
+#### Callback Handling
+
+Callbacks are converted to Frida `NativeCallback` objects:
+
+```javascript girest.js (excerpt)
+if (a_tn == "callback") {
+  var cb_id = callbacks.size;
+  var cb_sig = callable_signature(a_t["subtype"]);
+  
+  var cb = new NativeCallback((...args) => {
+    // Serialize callback data
+    var data = serialize_arguments(args, cb_sig);
+    
+    // Send via Frida messaging
+    send({
+      "kind": "callback",
+      "data": {"id": cb_id, "data": data}
+    });
+  }, "void", cb_sig);
+  
+  callbacks.set(cb_id.toString(), cb);
+  tx_args.push(cb);
+}
+```
+
+### 4. URI Template Parser (`uri_parser.py`)
+
+Handles complex parameter serialization for objects and schema composition.
+
+```python uri_parser.py
+class URITemplateParser(OpenAPIURIParser):
+    def _make_template_from_param(self, param_defn):
+        param_name = param_defn["name"]
+        style = param_defn.get("style", "form")
+        explode = param_defn.get("explode", True if style == "form" else False)
+        
+        # Handle complex schemas (allOf, anyOf, oneOf)
+        if self._has_complex_schema(param_defn.get("schema", {})):
+            if style == "form" and explode:
+                return uritemplate.URITemplate(f"{{{param_name}*}}")
+        
+        # Default behavior
+        return super()._make_template_from_param(param_defn)
+```
+
+<Info>
+The custom parser uses the [uritemplate](https://github.com/python-hyper/uritemplate) library for RFC 6570 compliance.
+</Info>
+
+### 5. Parameter Validator (`validators.py`)
+
+Extends Connexion's validator to support schema composition keywords.
+
+```python validators.py
+class GIRestParameterValidator(ParameterValidator):
+    @staticmethod
+    def validate_parameter(parameter_type, value, param_schema):
+        schema = param_schema.get("schema", param_schema)
+        
+        # Use jsonschema for composition keywords
+        if has_composition_keywords(schema):
+            try:
+                Draft4Validator(schema).validate(value)
+                return None  # Valid
+            except ValidationError as e:
+                return str(e)
+        
+        # Default validation
+        return ParameterValidator.validate_parameter(
+            parameter_type, value, param_schema
+        )
+```
+
+## Data Flow
+
+### Request Flow
+
+<Steps>
+  <Step title="Client Request">
+    Client makes HTTP request:
+    ```bash
+    GET /Gst/Element/0x1234/set_state?state=paused
+    ```
+  </Step>
+  
+  <Step title="URI Parsing">
+    Custom URI parser extracts and validates parameters:
+    ```python
+    {"self": "0x1234", "state": "paused"}
+    ```
+  </Step>
+  
+  <Step title="Parameter Validation">
+    Validator checks against OpenAPI schema:
+    - `self` matches Pointer pattern
+    - `state` is valid GstState enum value
+  </Step>
+  
+  <Step title="Resolver Lookup">
+    Resolver finds handler for operation ID:
+    ```python
+    operation_id = "Gst-Element-set_state"
+    handler = resolver.get_function_from_operation(operation)
+    ```
+  </Step>
+  
+  <Step title="Type Conversion">
+    Resolver converts enum strings to integers:
+    ```python
+    # "paused" -> 3 (integer value)
+    converted_kwargs["state"] = enum_mappings["GstState"]["paused"]
+    ```
+  </Step>
+  
+  <Step title="Frida Invocation">
+    Call Frida script with converted arguments:
+    ```python
+    result = await asyncio.to_thread(
+        script.exports_sync.call,
+        "gst_element_set_state",
+        method_json,
+        "0x1234",
+        3
+    )
+    ```
+  </Step>
+  
+  <Step title="Native Execution">
+    Frida script invokes the native function:
+    ```javascript
+    var nf = new NativeFunction(symbol_ptr, "int32", ["pointer", "int32"]);
+    var result = nf(ptr("0x1234"), 3);
+    ```
+  </Step>
+  
+  <Step title="Response Parsing">
+    Resolver converts result back to OpenAPI types:
+    ```python
+    # Integer -> enum string
+    response["return"] = reverse_enum_lookup(result["return"])
+    ```
+  </Step>
+  
+  <Step title="HTTP Response">
+    Client receives JSON response:
+    ```json
+    {"return": "success"}
+    ```
+  </Step>
+</Steps>
+
+### Callback Flow (Server-Sent Events)
+
+```mermaid
+sequenceDiagram
+    participant Client
+    participant API
+    participant Resolver
+    participant Frida
+    participant Native
+    
+    Client->>API: POST /Gst/debug_add_log_function
+    API->>Resolver: resolve(operation)
+    Resolver->>Frida: call("gst_debug_add_log_function", ...)
+    Frida->>Native: create NativeCallback
+    Native-->>Frida: callback_id
+    Frida-->>Resolver: {"func": callback_id}
+    Resolver-->>Client: {"func": callback_id}
+    
+    Client->>API: GET /GIRest/callbacks (EventSource)
+    
+    loop When callback fires
+        Native->>Frida: invoke callback
+        Frida->>Resolver: send({kind: "callback", data: {...}})
+        Resolver->>API: push to SSE buffer
+        API-->>Client: data: {"id": ..., "data": {...}}
+    end
+```
+
+<Note>
+The SSE buffer is a ring buffer (deque with maxlen) that prevents unbounded memory growth.
+</Note>
+
+## OpenAPI Extensions
+
+GIRest uses custom OpenAPI extensions to preserve GObject metadata:
+
+<CodeGroup>
+```yaml Type Information
+x-gi-type: object | struct | enum | flags | callback
+x-gi-namespace: Gst
+x-gi-name: Element
+x-gi-class: GstElementClass  # For objects
+x-gi-class-of: GstElement    # For class structs
+```
+
+```yaml Function Metadata
+x-gi-constructor: true
+x-gi-destructor: true
+x-gi-copy: true
+x-gi-field: true
+```
+
+```yaml Parameter Metadata
+x-gi-transfer: none | container | full
+x-gi-null: true | false
+x-gi-callback: "#/components/schemas/GstLogFunction"
+```
+
+```yaml Type Details
+x-gi-element-type: {...}      # Array/list element type
+x-gi-is-return: true          # Callback return value
+x-gi-array-null-terminated: true
+```
+</CodeGroup>
+
+These extensions are used by:
+- **TypeScript generator** - Creates proper type hierarchies
+- **Resolver** - Handles memory management correctly
+- **Documentation** - Provides additional context
+
+## Performance Considerations
+
+<CardGroup cols={2}>
+  <Card title="Schema Caching" icon="database">
+    Schemas are generated once at startup and cached in memory.
+  </Card>
+  
+  <Card title="Lazy Loading" icon="clock">
+    GIRepository types are loaded on-demand during schema generation.
+  </Card>
+  
+  <Card title="Async I/O" icon="arrows-rotate">
+    All Frida calls use `asyncio.to_thread` to avoid blocking the event loop.
+  </Card>
+  
+  <Card title="SSE Buffer" icon="memory">
+    Ring buffer prevents unbounded memory growth for callbacks.
+  </Card>
+</CardGroup>
+
+## Error Handling
+
+GIRest implements error handling at multiple levels:
+
+<AccordionGroup>
+  <Accordion title="Schema Validation">
+    Connexion validates all requests against the OpenAPI schema before calling the resolver.
+  </Accordion>
+  
+  <Accordion title="Parameter Conversion">
+    Type conversions (enum string to int, pointer parsing) include error handling:
+    ```python
+    if isinstance(value, str) and value in enum_mapping:
+        converted_kwargs[arg_name] = enum_mapping[value]
+    else:
+        raise ValueError(f"Invalid enum value: {value}")
+    ```
+  </Accordion>
+  
+  <Accordion title="Frida Errors">
+    Frida errors are caught and returned as HTTP 500:
+    ```python
+    try:
+        result = await asyncio.to_thread(script.exports_sync.call, ...)
+    except Exception as e:
+        return {"error": str(e)}, 500
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Memory Management
+
+### Reference Counting
+
+GIRest tracks transfer ownership to manage reference counts:
+
+```python
+# x-gi-transfer metadata indicates ownership
+"x-gi-transfer": "none"      # Caller retains ownership
+"x-gi-transfer": "container"  # Transfer container only
+"x-gi-transfer": "full"       # Transfer full ownership
+```
+
+### Pointer Lifecycle
+
+1. **Allocation** - `Memory.alloc()` in Frida script
+2. **Tracking** - Stored in `allocatedPointers` Map
+3. **Usage** - Passed to native functions
+4. **Cleanup** - Removed from Map (GC eligible)
+5. **Unload** - All memory freed when script unloads
+
+<Warning>
+Generic `free()` doesn't call system `free()` - it relies on Frida's memory management.
+</Warning>
+
+## Testing Architecture
+
+GIRest includes comprehensive test coverage:
+
+- `test_schema.py` - Schema generation tests
+- `test_uri_parser.py` - URI parsing and validation
+- `test_url_objects.py` - Object parameter integration
+- `test_generator.py` - TypeScript generator tests
+- `test_gst_e2e.py` - End-to-end GStreamer tests
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Callback Implementation" icon="code" href="design/CALLBACK_IMPLEMENTATION.md">
+    Deep dive into SSE-based callbacks
+  </Card>
+  
+  <Card title="URI Template Parsing" icon="link" href="design/URI_TEMPLATE_PARSING.md">
+    Learn about custom parameter parsing
+  </Card>
+  
+  <Card title="Generic Constructors" icon="plus" href="design/GENERIC_CONSTRUCTORS.md">
+    Understand memory allocation for structs
+  </Card>
+  
+  <Card title="TypeScript Generator" icon="file-code" href="design/README-client-generator.md">
+    Explore client binding generation
+  </Card>
+</CardGroup>

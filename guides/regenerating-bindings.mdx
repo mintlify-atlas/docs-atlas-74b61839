@@ -1,0 +1,539 @@
+---
+title: Regenerating TypeScript Bindings
+description: Learn how to regenerate TypeScript bindings from GObject introspection data
+---
+
+The TypeScript bindings in `lib/gst.ts` are auto-generated from GStreamer's GObject introspection data. This guide explains when and how to regenerate these bindings.
+
+## Overview
+
+The `girest-client-generator.py` tool converts GObject introspection information into TypeScript type definitions and REST API client code. These bindings provide:
+
+- Type-safe interfaces for all GStreamer classes
+- Automatic memory management for GObject instances
+- REST API implementations for methods
+- Callback support via EventSource
+- Runtime API configuration
+
+## When to Regenerate Bindings
+
+You should regenerate the TypeScript bindings in the following situations:
+
+<CardGroup cols={2}>
+  <Card title="GStreamer Version Update" icon="arrow-up">
+    When you upgrade to a new version of GStreamer that includes new APIs or changes to existing ones.
+  </Card>
+  
+  <Card title="API Configuration Changes" icon="gear">
+    When you change the default host, port, or base path for the REST API server.
+  </Card>
+  
+  <Card title="Custom GObject Libraries" icon="book">
+    When you want to generate bindings for additional GObject-based libraries beyond GStreamer.
+  </Card>
+  
+  <Card title="Generator Improvements" icon="wrench">
+    When the girest-client-generator tool is updated with new features or bug fixes.
+  </Card>
+</CardGroup>
+
+<Note>
+  The bindings are already generated and included in the repository. You only need to regenerate them if you fall into one of the above categories.
+</Note>
+
+## Prerequisites
+
+Before regenerating bindings, ensure you have:
+
+- Python 3.10+ installed
+- Poetry installed and configured
+- GIRest dependencies installed (see [Installation](/guides/installation))
+- GObject Introspection libraries for the target namespace
+
+## Basic Usage
+
+The `girest-client-generator.py` script is located in the `girest` directory.
+
+### Command Syntax
+
+```bash
+python3 girest-client-generator.py <namespace> <version> [options]
+```
+
+### Required Arguments
+
+<ParamField path="namespace" type="string" required>
+  The GObject namespace to generate bindings for (e.g., `Gst`, `GLib`, `Gtk`).
+</ParamField>
+
+<ParamField path="version" type="string" required>
+  The namespace version (e.g., `1.0`, `2.0`).
+</ParamField>
+
+### Optional Arguments
+
+<ParamField path="--host" type="string" default="localhost">
+  Host for REST API calls. This becomes the default host in the generated bindings.
+</ParamField>
+
+<ParamField path="--port" type="integer" default="9000">
+  Port for REST API calls. This becomes the default port in the generated bindings.
+</ParamField>
+
+<ParamField path="--base-path" type="string" default="">
+  Base path for REST API calls (e.g., `/api/v1`, `/girest`).
+</ParamField>
+
+<ParamField path="-o, --output" type="string">
+  Output file path. If not specified, output is written to stdout.
+</ParamField>
+
+## Regenerating GStreamer Bindings
+
+Follow these steps to regenerate the TypeScript bindings for GStreamer.
+
+<Steps>
+  <Step title="Navigate to the girest directory">
+    ```bash
+    cd girest
+    ```
+  </Step>
+
+  <Step title="Run the generator">
+    Generate bindings for GStreamer 1.0 with default configuration:
+
+    ```bash
+    python3 girest-client-generator.py Gst 1.0 \
+      --host localhost \
+      --port 9000 \
+      --base-path /girest \
+      -o ../gstaudit/lib/gst.ts
+    ```
+
+    This command:
+    - Generates bindings for the `Gst` namespace version `1.0`
+    - Sets default API location to `http://localhost:9000/girest`
+    - Outputs to `../gstaudit/lib/gst.ts`
+  </Step>
+
+  <Step title="Verify the output">
+    Check that the file was created successfully:
+
+    ```bash
+    ls -lh ../gstaudit/lib/gst.ts
+    ```
+
+    The file should be several megabytes in size (GStreamer has a large API surface).
+  </Step>
+
+  <Step title="Verify in your application">
+    Restart the development server and verify the bindings work:
+
+    ```bash
+    cd ../gstaudit
+    npm run dev
+    ```
+  </Step>
+</Steps>
+
+## Generator Output
+
+The generator produces TypeScript code with several key components:
+
+### API Configuration
+
+The generated file includes runtime API configuration:
+
+```typescript
+// Generated API configuration
+let apiConfig = {
+  host: 'localhost',
+  port: 9000,
+  basePath: '/girest',
+  get baseUrl(): string {
+    return `http://${this.host}:${this.port}${this.basePath}`;
+  }
+};
+
+export function setApiConfig(config: Partial<typeof apiConfig>) {
+  Object.assign(apiConfig, config);
+  // Reinitialize EventSource with new URL
+  if (callbackSource) {
+    callbackSource.close();
+    initializeCallbackSource();
+  }
+}
+
+export function getApiConfig() {
+  return { ...apiConfig, baseUrl: apiConfig.baseUrl };
+}
+```
+
+### Type Interfaces
+
+Each GStreamer class gets a TypeScript interface:
+
+```typescript
+export interface GstElement extends GstObject {
+  ptr: Pointer;
+}
+
+export interface GstBin extends GstElement {
+}
+
+export interface GstPipeline extends GstBin {
+}
+```
+
+### Classes with Methods
+
+Classes include full method implementations:
+
+```typescript
+export class GstElement extends GObjectBase {
+  // Set element state
+  async set_state(state: GstState): Promise<GstStateChangeReturn> {
+    const url = new URL(`/Gst/Element/${this.ptr}/set_state`, apiConfig.baseUrl);
+    url.searchParams.append('state', String(state));
+    const response = await fetch(url.toString());
+    if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
+    const data = await response.json();
+    return data.return;
+  }
+
+  // Get element name
+  async get_name(): Promise<string> {
+    const url = new URL(`/Gst/Object/${this.ptr}/get_name`, apiConfig.baseUrl);
+    const response = await fetch(url.toString());
+    if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
+    const data = await response.json();
+    return data.return;
+  }
+}
+```
+
+### Automatic Memory Management
+
+GObject-derived classes extend `GObjectBase` which provides automatic cleanup:
+
+```typescript
+// Base class for automatic memory management
+class GObjectBase {
+  ptr!: string;
+  
+  constructor(ptr?: string) {
+    if (ptr) {
+      this.ptr = ptr;
+      objectRegistry.register(this, ptr);
+    }
+  }
+  
+  // Manual cleanup
+  unref(): Promise<void> {
+    if (!this.ptr) return Promise.resolve();
+    objectRegistry.unregister(this);
+    return fetch(`${apiConfig.baseUrl}/GObject/Object/${this.ptr}/unref`)
+      .then(response => {
+        if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
+      });
+  }
+}
+
+// Automatic cleanup registry
+const objectRegistry = new FinalizationRegistry((ptr: string) => {
+  fetch(`${apiConfig.baseUrl}/GObject/Object/${ptr}/unref`)
+    .catch(err => console.error('Failed to unref object:', ptr, err));
+});
+```
+
+### Callback Support
+
+Callbacks are handled automatically via EventSource:
+
+```typescript
+// Callback dispatcher
+const callbackDispatcher = new Map<string, Function>();
+
+let callbackSource: EventSource | null = null;
+
+function initializeCallbackSource() {
+  callbackSource = new EventSource(`${apiConfig.baseUrl}/GIRest/callbacks`);
+  callbackSource.onmessage = (ev) => {
+    const json = JSON.parse(ev.data);
+    const cb = callbackDispatcher.get(json.id.toString());
+    if (cb) {
+      cb(...Object.values(json.data));
+    }
+  };
+}
+
+initializeCallbackSource();
+```
+
+## Advanced Usage
+
+### Custom API Configuration
+
+If your server runs on a different host or port, specify it during generation:
+
+```bash
+python3 girest-client-generator.py Gst 1.0 \
+  --host 192.168.1.100 \
+  --port 8080 \
+  --base-path /api/gstreamer \
+  -o ../gstaudit/lib/gst.ts
+```
+
+### Generating Bindings for Other Namespaces
+
+You can generate bindings for any GObject-based library:
+
+<CodeGroup>
+```bash GLib 2.0
+python3 girest-client-generator.py GLib 2.0 \
+  --host localhost \
+  --port 9000 \
+  -o ../gstaudit/lib/glib.ts
+```
+
+```bash Gtk 4.0
+python3 girest-client-generator.py Gtk 4.0 \
+  --host localhost \
+  --port 9000 \
+  -o ../gstaudit/lib/gtk.ts
+```
+
+```bash GstRtspServer 1.0
+python3 girest-client-generator.py GstRtspServer 1.0 \
+  --host localhost \
+  --port 9000 \
+  -o ../gstaudit/lib/gst-rtsp-server.ts
+```
+</CodeGroup>
+
+### Type Definitions Only
+
+If you only need type definitions without REST API implementations, omit the `--host` and `--port` options:
+
+```bash
+python3 girest-client-generator.py Gst 1.0 -o gst.d.ts
+```
+
+This generates interfaces and method signatures without implementations.
+
+## Dumping OpenAPI Schema
+
+Before generating TypeScript bindings, you can inspect the OpenAPI schema:
+
+```bash
+python3 girest-dump-schema.py Gst 1.0 -o gst-schema.json
+```
+
+This is useful for:
+- Understanding the available API endpoints
+- Debugging generator issues
+- Inspecting introspection data
+
+<Tip>
+  The OpenAPI schema includes vendor extensions like `x-gi-type`, `x-gi-constructor`, and `x-gi-transfer` that preserve GObject Introspection semantics.
+</Tip>
+
+## Generator Features
+
+The `girest-client-generator` provides several advanced features:
+
+### Inheritance Support
+
+The generator properly handles class inheritance using `allOf` schemas:
+
+```typescript
+// GstElement extends GstObject
+export interface GstElement extends GstObject {
+}
+
+export class GstElement extends GObjectBase {
+  // Methods from both GstElement and GstObject
+}
+```
+
+### Constructor Methods
+
+Constructor methods (marked with `x-gi-constructor: true`) are generated as static factory methods:
+
+```typescript
+export class GstBus {
+  static async new(): Promise<GstBus> {
+    const url = new URL(`/Gst/Bus/new`, apiConfig.baseUrl);
+    const response = await fetch(url.toString());
+    if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
+    const data = await response.json();
+    const instance = new GstBus();
+    Object.assign(instance, data.return || data);
+    return instance;
+  }
+}
+
+// Usage
+const bus = await GstBus.new();
+```
+
+### Transfer Ownership
+
+Parameters with `x-gi-transfer: full` get automatic reference counting:
+
+```typescript
+async register(name: string, allocator: GstAllocator): Promise<void> {
+  // Increment ref for full transfer parameter
+  if (allocator && typeof allocator === 'object' && 'ptr' in allocator) {
+    await fetch(`${apiConfig.baseUrl}/GObject/Object/${allocator.ptr}/ref`)
+      .catch(() => {});
+  }
+  
+  try {
+    const response = await fetch(url.toString());
+    if (!response.ok) {
+      // Unref on failure
+      if (allocator && typeof allocator === 'object' && 'ptr' in allocator) {
+        await fetch(`${apiConfig.baseUrl}/GObject/Object/${allocator.ptr}/unref`)
+          .catch(() => {});
+      }
+      throw new Error(`HTTP error! status: ${response.status}`);
+    }
+  } catch (error) {
+    // Unref on error
+    if (allocator && typeof allocator === 'object' && 'ptr' in allocator) {
+      await fetch(`${apiConfig.baseUrl}/GObject/Object/${allocator.ptr}/unref`)
+        .catch(() => {});
+    }
+    throw error;
+  }
+}
+```
+
+### Enum Support
+
+Enumerations are generated as type aliases:
+
+```typescript
+export type GstState = "void_pending" | "null" | "ready" | "paused" | "playing";
+```
+
+Enums with methods become namespaces:
+
+```typescript
+export namespace GstStateChange {
+  export const NULL_TO_READY: 'null_to_ready' = 'null_to_ready';
+  export const READY_TO_PAUSED: 'ready_to_paused' = 'ready_to_paused';
+  // ...
+  
+  static async get_name(transition: GstStateChange): Promise<string> {
+    // Implementation
+  }
+}
+```
+
+## Troubleshooting
+
+<Accordion title="ModuleNotFoundError: No module named 'gi'">
+  This means PyGObject is not installed. Install it:
+
+  ```bash
+  # Ubuntu/Debian
+  sudo apt-get install python3-gi
+
+  # macOS
+  brew install pygobject3
+
+  # Or via pip (may require system packages)
+  pip3 install PyGObject
+  ```
+</Accordion>
+
+<Accordion title="Namespace not found error">
+  If you get an error like "Namespace 'Gst' not available":
+
+  1. Ensure GStreamer development libraries are installed
+  2. Check that the typelib file exists:
+     ```bash
+     find /usr -name "Gst-1.0.typelib" 2>/dev/null
+     ```
+  3. Set the `GI_TYPELIB_PATH` environment variable if needed:
+     ```bash
+     export GI_TYPELIB_PATH=/usr/lib/girepository-1.0
+     ```
+</Accordion>
+
+<Accordion title="Generated file is empty or invalid">
+  If the generated TypeScript file is invalid:
+
+  1. Check for errors in the generator output
+  2. Verify the OpenAPI schema is valid:
+     ```bash
+     python3 girest-dump-schema.py Gst 1.0 -o /tmp/schema.json
+     cat /tmp/schema.json | head -50
+     ```
+  3. Report the issue with the schema JSON for debugging
+</Accordion>
+
+<Accordion title="TypeScript compilation errors">
+  After regenerating bindings, you may encounter TypeScript errors:
+
+  1. Clear the Next.js cache:
+     ```bash
+     cd ../gstaudit
+     rm -rf .next
+     npm run dev
+     ```
+  2. Check if your code uses deprecated APIs that changed
+  3. Update import statements if interface names changed
+</Accordion>
+
+## Best Practices
+
+<Steps>
+  <Step title="Version control the generated file">
+    Commit the generated `gst.ts` file to version control so other developers don't need to regenerate it.
+  </Step>
+
+  <Step title="Document custom bindings">
+    If you generate bindings for additional namespaces, document the commands used in your README.
+  </Step>
+
+  <Step title="Test after regeneration">
+    Always test the application after regenerating bindings to ensure compatibility:
+
+    ```bash
+    cd ../gstaudit
+    npm run build
+    npm run dev
+    ```
+  </Step>
+
+  <Step title="Keep generator up to date">
+    Periodically update GIRest to get generator improvements:
+
+    ```bash
+    cd girest
+    git pull
+    poetry install
+    ```
+  </Step>
+
+  <Step title="Use consistent configuration">
+    Use the same host, port, and base path values across:
+    - Generator parameters (`--host`, `--port`, `--base-path`)
+    - Environment variables (`NEXT_PUBLIC_API_HOST`, `NEXT_PUBLIC_API_PORT`)
+    - Server arguments (`--port`)
+  </Step>
+</Steps>
+
+## Additional Resources
+
+- [GIRest Client Generator Design Doc](https://github.com/fluendo/gst-audit/blob/main/girest/design/README-client-generator.md)
+- [Callback Implementation Details](https://github.com/fluendo/gst-audit/blob/main/girest/design/CALLBACK_IMPLEMENTATION.md)
+- [GIRepository Documentation](https://gnome.pages.gitlab.gnome.org/gobject-introspection/girepository/)
+- [OpenAPI Specification](https://swagger.io/specification/)
+
+<Tip>
+  The generator uses Jinja2 templates for code generation. If you need to customize the output format, you can modify the templates in the `girest` module.
+</Tip>
