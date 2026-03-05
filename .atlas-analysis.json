@@ -1,0 +1,92 @@
+{
+  "projectType": "saas",
+  "projectName": "GstAudit",
+  "projectDescription": "A web application for auditing and visualizing GStreamer pipelines in real-time using React Flow and Frida introspection.",
+  "theme": "aspen",
+  "primaryColor": "#ec6454",
+  "lightColor": null,
+  "darkColor": null,
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart"
+            ]
+          },
+          {
+            "group": "Core Features",
+            "pages": [
+              "features/web-application",
+              "features/server",
+              "features/pipeline-visualization",
+              "features/typescript-bindings"
+            ]
+          },
+          {
+            "group": "Guides",
+            "pages": [
+              "guides/installation",
+              "guides/configuration",
+              "guides/auditing-pipelines",
+              "guides/regenerating-bindings"
+            ]
+          },
+          {
+            "group": "GIRest Framework",
+            "pages": [
+              "girest/overview",
+              "girest/getting-started",
+              "girest/architecture"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Tools",
+            "pages": [
+              "api/client-generator",
+              "api/schema-dumper"
+            ]
+          },
+          {
+            "group": "REST API",
+            "pages": [
+              "api/rest-endpoints",
+              "api/callbacks"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Real-time GStreamer pipeline visualization with React Flow",
+    "TypeScript bindings auto-generated from GObject introspection",
+    "Live auditing of running pipelines via Frida",
+    "REST API for GStreamer control and inspection",
+    "Interactive node-based pipeline topology view",
+    "Automatic memory management with FinalizationRegistry"
+  ],
+  "publicApiSurface": [
+    "GstAudit Web Application (Next.js)",
+    "GstAudit Server (/gstaudit/ui Swagger endpoint)",
+    "GIRest Server (/girest/ui Swagger endpoint)",
+    "girest-client-generator.py CLI tool",
+    "girest-dump-schema.py CLI tool",
+    "girest-frida.py CLI tool",
+    "TypeScript Client Bindings (generated)",
+    "/GIRest/pipelines endpoint",
+    "/GIRest/callbacks SSE endpoint",
+    "/Gst/Element/{ptr}/set_state endpoint",
+    "setApiConfig() function",
+    "getApiConfig() function"
+  ]
+}
